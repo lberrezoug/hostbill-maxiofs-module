@@ -1,0 +1,251 @@
+# MaxIOFS provisioning module for HostBill
+
+Sell and automate S3 object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).
+
+Each HostBill service becomes a MaxIOFS **tenant** with its own quotas and a client user. The module handles the whole service lifecycle (create, change plan, suspend, unsuspend, terminate) and gives the client a set of widgets in the HostBill client area.
+
+The module is generic: it contains no pricing or plan logic. You build your offers in HostBill (products, configurable options) and the module applies the final values.
+
+## Features
+
+- **Two product profiles**
+  - `console`: the client gets a MaxIOFS web console login and manages their own buckets, access keys and users within the purchased quotas.
+  - `credentials`: no console; the module creates a single bucket and one S3 access key, stored in HostBill and shown to the client.
+- **Quotas per tenant**: storage, number of buckets, number of access keys.
+- **Optional features per product**: CORS, Versioning, Object Lock (GOVERNANCE, COMPLIANCE or application-managed retention).
+- **Least-privilege permissions** through shared global roles. Clients can never enable Object Lock themselves, bypass a retention, or edit policies, ACLs or replication.
+- **Full lifecycle**: suspension blocks both S3 and console access; termination deletes the tenant after a safety check on COMPLIANCE retention.
+- **Client area widgets**: Console Access, S3 Credentials and a usage Dashboard, all translatable.
+- **Safe operations**: idempotent (an interrupted creation can be replayed), per-service locking, automatic retry when MaxIOFS is busy, and a log file with secrets masked.
+
+## Requirements
+
+| Component | Version |
+|---|---|
+| HostBill | tested with build 2026-11-10 |
+| PHP | 8.3, with the `curl` extension |
+| MaxIOFS | 1.10.1 (commit `1d7324f`) or later; earlier versions lack required fixes |
+
+The HostBill server must reach the MaxIOFS console API, and the log folder (default `/home/hostbill/templates_c/`) must be writable by HostBill.
+
+## Installation
+
+1. Download the archive from the [Releases](../../releases) page and extract it at the root of your HostBill installation:
+
+   ```bash
+   tar xzf hostbill-maxiofs-1.0.0.tar.gz -C <HOSTBILL_ROOT>
+   ```
+
+   Or copy the folder from this repository:
+
+   ```bash
+   cp -r includes/modules/Hosting/maxiofs <HOSTBILL_ROOT>/includes/modules/Hosting/
+   ```
+
+2. Give the files the same owner as the rest of HostBill (for example `chown -R hostbill:hostbill <HOSTBILL_ROOT>/includes/modules/Hosting/maxiofs`).
+3. In HostBill, enable **MaxIOFS** under *Settings → Modules → Hosting Modules*.
+4. Clear the PHP opcache or restart php-fpm.
+
+## Configuration
+
+### 1. MaxIOFS service account
+
+Create a dedicated MaxIOFS user for the module:
+
+- global `admin` role (not attached to a tenant);
+- strong password;
+- **no two-factor authentication**, and no pending forced password change.
+
+This is the module's only credential. It creates the roles, tenants, users and managed buckets.
+
+> MaxIOFS allows 5 failed logins per minute per IP address. If failed client logins come from the same IP as HostBill (shared proxy), the module may be refused for about a minute.
+
+### 2. Server (Settings → Apps)
+
+Create an App linked to the MaxIOFS module:
+
+| Field | Value |
+|---|---|
+| Hostname | Console API URL, e.g. `https://console.s3.example.com` |
+| Username | Service account |
+| Password | Service account password |
+| Field 1 | Web console URL shown to clients (defaults to the API URL) |
+| Field 2 | Public S3 endpoint shown to `credentials` clients, e.g. `https://s3.example.com` |
+
+Click **Test Connection**. The test logs in, checks that the account is a global admin without 2FA, and lists the tenants.
+
+### 3. Product module options
+
+| Option | Description | Default |
+|---|---|---|
+| Profile | `console` or `credentials` | `console` |
+| Prefix | Prefix of every MaxIOFS name created by the module | `hb` |
+| NameSuffix | Appended to the company name in the tenant display name, e.g. `S3 Storage` | empty |
+| TenantDescription | Tenant description; accepts `{client_id}`, `{service_id}`, `{company}` | `HostBill service {service_id}` |
+| Unit | Bytes per storage unit: `1000000000` (GB) or `1073741824` (GiB) | `1000000000` |
+| BaseActions | Comma-separated S3 actions for the base role; empty uses a safe default list. Dangerous actions (policies, ACLs, Object Lock, retention bypass, wildcards…) are refused | empty |
+| LogFile | Absolute path ending in `.log` | `/home/hostbill/templates_c/maxiofs.log` |
+
+### 4. Configurable options (Components → Forms)
+
+Create the Forms you need and set their **variable name** (Advanced tab) exactly as below:
+
+| Variable | Type | Effect |
+|---|---|---|
+| `maxiofs_storage` | text or list | Storage quota in units (`0` = unlimited) |
+| `maxiofs_buckets` | text or list | Maximum number of buckets (minimum 1) |
+| `maxiofs_keys` | text or list | Maximum number of access keys for the whole tenant (minimum 1) |
+| `maxiofs_cors` | checkbox | Allows the client to manage CORS |
+| `maxiofs_versioning` | checkbox | Allows the client to manage versioning |
+| `maxiofs_objectlock` | text | Object Lock setting of the bucket created by the module (see below) |
+| `maxiofs_bucket_name` | text | Bucket created at order time; empty = no bucket. **Make it required for the `credentials` profile** |
+
+**Object Lock values** (`N` = days, 1 to 36500):
+
+| Value | Bucket created by the module |
+|---|---|
+| empty or `0` | No Object Lock |
+| `N` or `GOVERNANCE:N` | Object Lock with a default GOVERNANCE retention of N days |
+| `COMPLIANCE:N` | Object Lock with a default COMPLIANCE retention of N days |
+| `APP` | Object Lock without default retention: the client's backup application sets retention per object (`credentials` profile only) |
+
+Object Lock is applied only when the bucket is created; later plan changes never alter an existing bucket (a mismatch is reported as a warning).
+
+The bucket is named `<client id>-<entered name>`, so two clients can never collide. The entered name must follow S3 rules (lowercase letters, digits, dots, hyphens).
+
+### 5. Client Functions
+
+In the product's **Client Functions** tab, click *Refresh available functions* and enable the widgets for the profile:
+
+| Widget | Profile | Shows |
+|---|---|---|
+| Console Access | `console` | Console URL, username, password, link to the console |
+| S3 Credentials | `credentials` | S3 endpoint, bucket, Access Key ID, Secret Access Key |
+| Dashboard | all | Buckets used and storage used against the purchased quota |
+
+Also **disable automatic termination for unpaid invoices** on these products: termination deletes data and should be run manually (see [Termination](#termination)).
+
+### Example offers
+
+| | Self-service storage | Archive | Application backup |
+|---|---|---|---|
+| Profile | `console` | `credentials` | `credentials` |
+| `maxiofs_objectlock` | `0` | `GOVERNANCE:30` | `APP` |
+| Console access | yes | no | no |
+| Buckets | created by the client | one, created by the module | one, created by the module |
+| Access key | created by the client | created by the module | created by the module |
+
+With the `credentials` profile, Object Lock must be active and the tenant is limited to 1 bucket and 1 key.
+
+## How it works
+
+### Service creation
+
+When an order is accepted, the module:
+
+1. creates the tenant `<prefix>-<client id>-<service id>` with its quotas, display name and description;
+2. creates or updates the shared global roles;
+3. creates the client user, named after the HostBill service username when valid (otherwise `<prefix>-<service id>`), with the client's email address;
+4. `console` profile: generates a console password, stored in the service details (never logged);
+5. creates the bucket if a name was entered, with Object Lock as configured;
+6. `credentials` profile: creates the single access key and stores it in the service details.
+
+With the `console` profile, the module creates **no access key**: the client creates their own in the console, within the tenant quota.
+
+### Roles
+
+| Role | Granted when | Allows |
+|---|---|---|
+| `<prefix>-std` | `console` profile | Console access, own keys, creating users within the tenant (capped at the client's own rights), bucket creation and deletion, object operations |
+| `<prefix>-cors` | CORS enabled | Read, write and delete bucket CORS |
+| `<prefix>-versions` | Versioning enabled | Manage bucket versioning and object versions |
+| `<prefix>-credentials` | `credentials` profile | Object operations on the existing bucket, read versioning and Object Lock settings; no console |
+| `<prefix>-retention` | `credentials` profile with `APP` | Set object retention and legal hold (for backup software) |
+
+Never granted: enabling Object Lock on a bucket, bypassing a GOVERNANCE retention, bucket policies, ACLs, replication, website hosting, notifications. The native MaxIOFS `tenant-admin` role is never used.
+
+### Plan changes and synchronisation
+
+*Change Package*, the admin **Synchronize** button and the HostBill cron all apply the same target state: quotas, display name, description and roles. A user role modified by hand is repaired, and a deleted client user is recreated.
+
+- Lowering a quota below current usage is refused and nothing is changed.
+- Switching a service between the `console` and `credentials` profiles is refused: sell it as a new service.
+- Disabling CORS or Versioning also removes the existing CORS rules and suspends versioning on the client's buckets (no version is deleted, and Object Lock buckets are never touched).
+- Synchronisation never creates a bucket.
+
+### Admin commands
+
+| Command | Profile | Effect |
+|---|---|---|
+| Synchronize | all | Reapplies the target state and reports usage and warnings |
+| Revoke access keys | `console` | Deletes all of the client's keys (lost or compromised key); the client creates a new one in the console |
+| Regenerate key | `credentials` | Replaces the access key and updates the widget |
+| Change Password | `console` | Sets a new console password |
+
+If the client changes their password in the console, HostBill still shows the old one: set it again with *Change Password*.
+
+### Suspension
+
+*Suspend* disables every user of the tenant, then the tenant itself: S3 and console access are refused. *Unsuspend* reactivates the tenant and only the users the module disabled.
+
+### Termination
+
+*Terminate* is the only action that deletes data. It:
+
+1. suspends the tenant;
+2. checks every Object Lock bucket and **refuses** if one has a default COMPLIANCE retention or cannot be read. Nothing is deleted, the service stays suspended, and the case is handled manually;
+3. otherwise deletes the tenant with all its buckets, objects, users and keys, and clears the stored credentials.
+
+Note that the deletion also removes objects under GOVERNANCE retention, under legal hold, or with a per-object COMPLIANCE retention set by an application. Check the content with the client before terminating, and keep automatic termination disabled.
+
+## Client area translation
+
+Every widget text is English by default and can be translated in *Language settings → (language) → Custom section*, using these keys:
+
+| Key | Default text |
+|---|---|
+| `mxs_console_access` | Console Access |
+| `mxs_console_url` | Console URL |
+| `mxs_username` | Username |
+| `mxs_password` | Password |
+| `mxs_show_password` | click here to show password |
+| `mxs_open_console` | Access the console |
+| `mxs_s3_credentials` | S3 Credentials |
+| `mxs_s3_endpoint` | S3 Endpoint |
+| `mxs_bucket` | Bucket |
+| `mxs_access_key_id` | Access Key ID |
+| `mxs_secret_access_key` | Secret Access Key |
+| `mxs_show_secret` | click here to show secret |
+| `mxs_credentials_missing` | Credentials not available, please contact support |
+| `mxs_dashboard` | Dashboard |
+| `mxs_total_buckets` | Total Buckets |
+| `mxs_storage_used` | Storage Used |
+| `mxs_unlimited` | unlimited |
+| `mxs_unavailable` | unavailable |
+| `mxs_suspended` | Service suspended or inactive |
+| `mxs_not_available` | Not available for this service |
+
+A missing key keeps the English text. Admin-side messages are English only.
+
+## Security notes
+
+- The console password and the S3 secret key are stored in the HostBill service details so the client can see them in the widgets. Anyone with access to the service details in the HostBill admin area can read them.
+- Secrets are never written to the log or to HostBill messages; the log masks them.
+- The module only uses public MaxIOFS APIs.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Widgets missing from Client Functions | Click *Refresh available functions*; remove any `*:Zone.Identifier` files left by a copy from Windows (`find <HOSTBILL_ROOT>/includes/modules/Hosting/maxiofs -name '*:Zone.Identifier' -delete`); check file ownership; clear the opcache |
+| "MaxIOFS is temporarily unavailable" | MaxIOFS is busy or the login rate limit was hit: retry after a minute |
+| "MaxIOFS authentication refused" | Check the service account username and password in the App |
+| Widget shows "Not available for this service" | The widget is enabled on a product of the other profile |
+| "No bucket" warning (`credentials`) | The order had no bucket name; recreate the service with one |
+| Product options look empty after an update | Clear the opcache or restart php-fpm |
+
+The module log (`LogFile` option, also visible under *System Logs*) records every action without secrets.
+
+## License
+
+No license has been granted yet: all rights reserved.
