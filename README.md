@@ -1,28 +1,54 @@
+<div align="center">
+
 # MaxIOFS provisioning module for HostBill
 
-Sell and automate S3 object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).
+**Sell and automate S3-compatible object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).**
 
-Each HostBill service becomes a MaxIOFS **tenant** with its own quotas and a client user. The module handles the whole service lifecycle (create, change plan, suspend, unsuspend, terminate) and gives the client a set of widgets in the HostBill client area.
+[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-blue)](../../releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white)
+![HostBill](https://img.shields.io/badge/HostBill-Hosting%20module-0a66c2)
+[![Vibe coded with Claude](https://img.shields.io/badge/vibe%20coded%20with-Claude-D97757)](#built-with-claude)
+
+</div>
+
+---
+
+Each HostBill service becomes a MaxIOFS **tenant** with its own quotas and client user. The module handles the whole service lifecycle (create, change plan, suspend, unsuspend, terminate) and adds widgets to the HostBill client area.
 
 The module is generic: it contains no pricing or plan logic. You build your offers in HostBill (products, configurable options) and the module applies the final values.
 
+## Table of contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [Client area translation](#client-area-translation)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Built with Claude](#built-with-claude)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## Features
 
-- **Two product profiles**
-  - `console`: the client gets a MaxIOFS web console login and manages their own buckets, access keys and users within the purchased quotas.
-  - `credentials`: no console; the module creates a single bucket and one S3 access key, stored in HostBill and shown to the client.
-- **Quotas per tenant**: storage, number of buckets, number of access keys.
-- **Optional features per product**: CORS, Versioning, Object Lock (GOVERNANCE, COMPLIANCE or application-managed retention).
-- **Least-privilege permissions** through shared global roles. Clients can never enable Object Lock themselves, bypass a retention, or edit policies, ACLs or replication.
-- **Full lifecycle**: suspension blocks both S3 and console access; termination deletes the tenant after a safety check on COMPLIANCE retention.
-- **Client area widgets**: Console Access, S3 Credentials and a usage Dashboard, all translatable.
-- **Safe operations**: idempotent (an interrupted creation can be replayed), per-service locking, automatic retry when MaxIOFS is busy, and a log file with secrets masked.
+| | |
+|---|---|
+| **Two product profiles** | `console`: the client logs in to the MaxIOFS web console and manages their own buckets, access keys and users within the purchased quotas.<br>`credentials`: no console; the module creates a single bucket and one S3 access key, stored in HostBill and shown to the client. |
+| **Per-tenant quotas** | Storage, number of buckets, number of access keys. |
+| **Optional features** | CORS, Versioning, Object Lock (GOVERNANCE, COMPLIANCE or application-managed retention). |
+| **Least privilege** | Permissions come from shared global roles. Clients can never enable Object Lock themselves, bypass a retention, or edit policies, ACLs or replication. |
+| **Full lifecycle** | Suspension blocks both S3 and console access; termination deletes the tenant after a safety check on COMPLIANCE retention. |
+| **Client area widgets** | Console Access, S3 Credentials and a usage Dashboard, all translatable. |
+| **Safe operations** | Idempotent (an interrupted creation can be replayed), per-service locking, automatic retry when MaxIOFS is busy, log file with secrets masked. |
 
 ## Requirements
 
 | Component | Version |
 |---|---|
-| HostBill | tested with build 2026-11-10 |
+| HostBill | Tested with build 2026-11-10 |
 | PHP | 8.3, with the `curl` extension |
 | MaxIOFS | 1.10.1 (commit `1d7324f`) or later; earlier versions lack required fixes |
 
@@ -30,9 +56,10 @@ The HostBill server must reach the MaxIOFS console API, and the log folder (defa
 
 ## Installation
 
-1. Download the archive from the [Releases](../../releases) page and extract it at the root of your HostBill installation:
+1. Download the archive from the [Releases](../../releases) page, check it against `SHA256SUMS`, and extract it at the root of your HostBill installation:
 
    ```bash
+   sha256sum -c SHA256SUMS --ignore-missing
    tar xzf hostbill-maxiofs-1.0.0.tar.gz -C <HOSTBILL_ROOT>
    ```
 
@@ -42,7 +69,12 @@ The HostBill server must reach the MaxIOFS console API, and the log folder (defa
    cp -r includes/modules/Hosting/maxiofs <HOSTBILL_ROOT>/includes/modules/Hosting/
    ```
 
-2. Give the files the same owner as the rest of HostBill (for example `chown -R hostbill:hostbill <HOSTBILL_ROOT>/includes/modules/Hosting/maxiofs`).
+2. Give the files the same owner as the rest of HostBill:
+
+   ```bash
+   chown -R hostbill:hostbill <HOSTBILL_ROOT>/includes/modules/Hosting/maxiofs
+   ```
+
 3. In HostBill, enable **MaxIOFS** under *Settings → Modules → Hosting Modules*.
 4. Clear the PHP opcache or restart php-fpm.
 
@@ -58,6 +90,7 @@ Create a dedicated MaxIOFS user for the module:
 
 This is the module's only credential. It creates the roles, tenants, users and managed buckets.
 
+> [!NOTE]
 > MaxIOFS allows 5 failed logins per minute per IP address. If failed client logins come from the same IP as HostBill (shared proxy), the module may be refused for about a minute.
 
 ### 2. Server (Settings → Apps)
@@ -123,7 +156,8 @@ In the product's **Client Functions** tab, click *Refresh available functions* a
 | S3 Credentials | `credentials` | S3 endpoint, bucket, Access Key ID, Secret Access Key |
 | Dashboard | all | Buckets used and storage used against the purchased quota |
 
-Also **disable automatic termination for unpaid invoices** on these products: termination deletes data and should be run manually (see [Termination](#termination)).
+> [!WARNING]
+> **Disable automatic termination for unpaid invoices** on these products: termination deletes data and should be run manually (see [Termination](#termination)).
 
 ### Example offers
 
@@ -196,11 +230,15 @@ If the client changes their password in the console, HostBill still shows the ol
 2. checks every Object Lock bucket and **refuses** if one has a default COMPLIANCE retention or cannot be read. Nothing is deleted, the service stays suspended, and the case is handled manually;
 3. otherwise deletes the tenant with all its buckets, objects, users and keys, and clears the stored credentials.
 
-Note that the deletion also removes objects under GOVERNANCE retention, under legal hold, or with a per-object COMPLIANCE retention set by an application. Check the content with the client before terminating, and keep automatic termination disabled.
+> [!CAUTION]
+> The deletion also removes objects under GOVERNANCE retention, under legal hold, or with a per-object COMPLIANCE retention set by an application. Check the content with the client before terminating, and keep automatic termination disabled.
 
 ## Client area translation
 
 Every widget text is English by default and can be translated in *Language settings → (language) → Custom section*, using these keys:
+
+<details>
+<summary>Translation keys (20)</summary>
 
 | Key | Default text |
 |---|---|
@@ -225,13 +263,17 @@ Every widget text is English by default and can be translated in *Language setti
 | `mxs_suspended` | Service suspended or inactive |
 | `mxs_not_available` | Not available for this service |
 
+</details>
+
 A missing key keeps the English text. Admin-side messages are English only.
 
-## Security notes
+## Security
 
 - The console password and the S3 secret key are stored in the HostBill service details so the client can see them in the widgets. Anyone with access to the service details in the HostBill admin area can read them.
 - Secrets are never written to the log or to HostBill messages; the log masks them.
 - The module only uses public MaxIOFS APIs.
+
+Found a vulnerability? Please report it privately through [GitHub Security Advisories](../../security/advisories/new) rather than in a public issue.
 
 ## Troubleshooting
 
@@ -246,6 +288,18 @@ A missing key keeps the English text. Admin-side messages are English only.
 
 The module log (`LogFile` option, also visible under *System Logs*) records every action without secrets.
 
+## Built with Claude
+
+This module was **vibe coded**: it was written with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, under the direction of the maintainer, who set the requirements, made the design decisions and reviewed the result. Every behaviour described above was checked against a MaxIOFS test instance before release.
+
+AI-assisted code deserves the same scrutiny as any third-party code: read it, and test the module on a staging HostBill and MaxIOFS before using it in production.
+
+## Contributing
+
+Bug reports and pull requests are welcome. When reporting a problem, include the HostBill build, the MaxIOFS version and the relevant lines of the module log (secrets are already masked, but check before posting).
+
 ## License
 
-No license has been granted yet: all rights reserved.
+Released under the [MIT License](LICENSE).
+
+MaxIOFS and HostBill are the property of their respective owners. This project is not affiliated with or endorsed by either of them.
