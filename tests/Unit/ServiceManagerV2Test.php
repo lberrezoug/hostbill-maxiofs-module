@@ -150,7 +150,7 @@ final class ServiceManagerV2Test extends TestCase
     {
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants: absent
             ->queue(200, self::ok([]))                                           // GET /buckets: free name
-            ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants/t1/users: absent
             ->queue(200, self::ok([]))                                           // GET /users: name free
@@ -172,7 +172,7 @@ final class ServiceManagerV2Test extends TestCase
         $r = $this->provisionNew($s, ['hb-console'], ['mode' => 'GOVERNANCE', 'days' => 30]);
         self::assertSame(['tenantId' => 't1', 'user' => 'hb-1', 'bucket' => '12-sauvegardes', 'created' => true], $r);
         self::assertSame([
-            'GET /tenants', 'GET /buckets', 'POST /tenants',
+            'GET /tenants', 'GET /buckets', 'GET /users', 'POST /tenants',
             'POST /iam/roles', 'POST /iam/roles', 'POST /iam/roles',
             'GET /tenants/t1/users', 'GET /users', 'POST /users', 'GET /buckets', 'POST /buckets',
             'GET /tenants', 'GET /tenants/t1', 'GET /buckets',
@@ -206,7 +206,7 @@ final class ServiceManagerV2Test extends TestCase
     {
         $s = $this->state('GOVERNANCE:30');
         $this->adminT->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())
@@ -370,7 +370,7 @@ final class ServiceManagerV2Test extends TestCase
         $m = $this->managerWith($profile);
         $s = $this->state('0');
         $this->adminT->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())

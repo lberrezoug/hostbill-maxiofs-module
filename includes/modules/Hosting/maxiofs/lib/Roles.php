@@ -35,7 +35,9 @@ final class Roles
     {
         $out = [];
         foreach (self::DEFAULTS as $key => $actions) {
-            $out[$key] = self::sorted(array_diff([...$actions, ...$c->roleAdd], $c->roleRemove));
+            $remove = array_map('strtolower', $c->roleRemove);
+            $out[$key] = self::sorted(array_filter([...$actions, ...$c->roleAdd],
+                static fn (string $a): bool => !in_array(strtolower($a), $remove, true)));
         }
         return $out;
     }

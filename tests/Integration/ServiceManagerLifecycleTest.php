@@ -12,9 +12,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\LabEnv;
 
 /**
- * Full v2 cycle on the LAB (tenant hbtest-<client id>-<sid>): provision GOVERNANCE:1 → customer console access → key created
- * by the customer → S3 upload → ChangePackage → password → suspension (including a 2nd customer user)
- * → reactivation → forced termination (object under GOVERNANCE retention included).
+ * Full v2 cycle on the LAB (tenant hbtest-<client id>-<sid>): provision GOVERNANCE:1 -> customer console access -> key created
+ * by the customer -> S3 upload -> ChangePackage -> password -> suspension (including a 2nd customer user)
+ * -> reactivation -> forced termination (object under GOVERNANCE retention included).
  */
 final class ServiceManagerLifecycleTest extends TestCase
 {

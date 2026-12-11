@@ -97,6 +97,7 @@ final class ServiceManagerFlowTest extends TestCase
     {
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, $this->ok([]))                                     // findTenant: absent
+            ->queue(200, $this->ok([]))                                              // GET /users: name free
             ->queue(409, ['error' => 'exists'])                                      // POST /tenants
             ->queue(200, $this->ok([$this->tenantRow($s)]));                         // findTenant: present
         $this->queueRoles();

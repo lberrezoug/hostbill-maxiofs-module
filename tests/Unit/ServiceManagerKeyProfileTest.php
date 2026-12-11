@@ -127,7 +127,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
             : self::lockedBucket('1201-archive');
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants: absent
             ->queue(200, self::ok([]))                                           // GET /buckets: free name
-            ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants/t1/users: absent
             ->queue(200, self::ok([]))                                           // GET /users: name free
@@ -149,7 +149,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $r = $this->provisionNew($s, ['hb-credentials-archive'], $this->manager());
         self::assertSame(['tenantId' => 't1', 'user' => 'hb-42', 'bucket' => '1201-archive', 'created' => true], $r);
         self::assertSame([
-            'GET /tenants', 'GET /buckets', 'POST /tenants',
+            'GET /tenants', 'GET /buckets', 'GET /users', 'POST /tenants',
             'POST /iam/roles', 'POST /iam/roles', 'POST /iam/roles',
             'GET /tenants/t1/users', 'GET /users', 'POST /users', 'GET /buckets', 'POST /buckets',
             'GET /tenants', 'GET /tenants/t1', 'GET /buckets',
@@ -196,7 +196,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))
             ->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(409, ['error' => 'the email belongs to another user']);
@@ -216,7 +216,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
     {
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants: absent
-            ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())
@@ -287,7 +287,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))
             ->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(409, ['error' => 'the email belongs to another user']);

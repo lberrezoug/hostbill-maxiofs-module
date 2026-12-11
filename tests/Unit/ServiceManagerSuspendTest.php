@@ -163,11 +163,45 @@ final class ServiceManagerSuspendTest extends TestCase
     public function testPasswordOver72BytesIsRefused(): void
     {
         try {
-            $this->m->changePassword('1', str_repeat('é', 37));   // 37 characters, 74 bytes
+            $this->m->changePassword('1', str_repeat("\u{e9}", 37));   // 37 characters, 74 bytes
             self::fail('exception expected');
         } catch (\InvalidArgumentException $e) {
             self::assertSame('The password must be at most 72 bytes long', $e->getMessage());
         }
         self::assertCount(0, $this->calls());
+    }
+
+    public function testUnsuspendReactivatesTheTenantWhenTheCustomerUserIsGone(): void
+    {
+        $this->t->queue(200, self::ok([$this->tenantRow('inactive')]))
+            ->queue(200, self::ok([self::row('own-admin')]))                // the module's user was deleted by the customer
+            ->queue(200, self::ok());
+        $this->m->unsuspend('1', []);
+        self::assertSame(['PUT /tenants/t1'], $this->writes());
+        self::assertSame(0, $this->t->remaining());
+    }
+
+    public function testUnsuspendReadsTheUserStatusAgain(): void
+    {
+        // A sync on the same instance verified the user as active; the user is inactive by the time of unsuspend.
+        $this->t->queue(200, self::ok([$this->tenantRow()]))->queue(200, self::ok([self::row('hb-1')]))->queue(200, self::ok());
+        $this->m->changePassword('1', 'Long-Password-123');
+        $this->t->queue(200, self::ok([$this->tenantRow('inactive')]))
+            ->queue(200, self::ok([self::row('hb-1', 'inactive')]))
+            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->m->unsuspend('1', []);
+        self::assertSame(['PUT /users/id-hb-1/password', 'PUT /tenants/t1', 'PUT /users/id-hb-1'], $this->writes());
+    }
+
+    public function testServerWithoutVersionRouteIsRefusedAsUnknown(): void
+    {
+        $this->t->queue(404, ['error' => 'Not found']);
+        try {
+            $this->m->suspend('1');
+            self::fail('exception expected');
+        } catch (MaxiofsError $e) {
+            self::assertSame(MaxiofsError::INVALID, $e->type);
+            self::assertStringContainsString('MaxIOFS 1.11.0 or later is required (found unknown version)', $e->getMessage());
+        }
     }
 }

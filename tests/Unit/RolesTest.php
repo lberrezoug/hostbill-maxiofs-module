@@ -290,4 +290,22 @@ final class RolesTest extends TestCase
         self::assertSame(['s3:PutObjectRetention', 's3:PutObjectLegalHold'], $c->roleRemove);
         self::assertSame([], $c->roleAdd);
     }
+
+    public function testTenantAdminCannotBeAddedOrRemoved(): void
+    {
+        foreach (['roleAdd', 'roleRemove'] as $list) {
+            try {
+                new Config(...[$list => ['maxiofs:tenantadmin']]);
+                self::fail("accepted in $list");
+            } catch (\InvalidArgumentException $e) {
+                self::assertSame('maxiofs:TenantAdmin cannot be added or removed', $e->getMessage(), $list);
+            }
+        }
+    }
+
+    public function testRemovalIgnoresTheCaseOfActions(): void
+    {
+        $c = new Config(roleRemove: ['s3:putobjectretention']);
+        self::assertNotContains('s3:PutObjectRetention', Roles::definitions($c)[Roles::CONSOLE]);
+    }
 }

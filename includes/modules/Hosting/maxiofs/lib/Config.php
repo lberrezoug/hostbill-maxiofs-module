@@ -61,7 +61,12 @@ final class Config
         if (!in_array($unitBytes, [1_000_000_000, 1_073_741_824], true)) {
             throw new \InvalidArgumentException('Storage unit must be 1000000000 or 1073741824');
         }
-        self::parseActions(implode(' ', [...$roleAdd, ...$roleRemove]));
+        foreach (self::parseActions(implode(' ', [...$roleAdd, ...$roleRemove])) as $a) {
+            if (strtolower($a) === 'maxiofs:tenantadmin') {
+                // The console role needs it to manage its tenant; the credentials roles must never get it.
+                throw new \InvalidArgumentException('maxiofs:TenantAdmin cannot be added or removed');
+            }
+        }
     }
 
     /**
@@ -77,7 +82,7 @@ final class Config
             $low = strtolower($a);
             if (str_contains($a, '*') || str_starts_with($low, 'iam:') || str_starts_with($low, 'sts:')
                 || $low === 'maxiofs:superadmin') {
-                throw new \InvalidArgumentException("Action not allowed in a role: $a");
+                throw new \InvalidArgumentException('Action not allowed in a role: ' . mb_substr($a, 0, 64));
             }
             if (preg_match('/^[A-Za-z0-9]+:[A-Za-z0-9]+\z/', $a) !== 1) {
                 throw new \InvalidArgumentException('Invalid action in RoleAdd or RoleRemove: ' . mb_substr($a, 0, 64));

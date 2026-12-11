@@ -88,6 +88,7 @@ final class ServiceManagerClientTest extends TestCase
     {
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, self::ok([]))                                                   // findTenant: absent
+            ->queue(200, self::ok([]))                                                            // GET /users: name free
             ->queue(500, ['error' => 'test stopped after the tenant creation']);               // POST /tenants
         try {
             $this->manager(new ClientProfile(displayName: 'Example Corp'))->provision('1', $s, null, 'Hb-x');
@@ -100,7 +101,7 @@ final class ServiceManagerClientTest extends TestCase
     public function testProvisionWithoutClientNameUsesTenantName(): void
     {
         $s = DesiredState::fromOptions([], $this->c);
-        $this->adminT->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
         try {
             $this->manager(new ClientProfile())->provision('1', $s, null, 'Hb-x');
         } catch (\Maxiofs\MaxiofsError) {
@@ -200,7 +201,7 @@ final class ServiceManagerClientTest extends TestCase
     public function testLegacyUserWinsOverStoredUser(): void
     {
         // option1 pre-filled by HostBill with its identifier, service created earlier with hb-<sid>: no renaming.
-        $this->queueUnsuspend([self::row('hb-1'), self::row('jdoe')]);
+        $this->queueUnsuspend([self::row('hb-1'), self::row('jdoe')], [self::row('hb-1'), self::row('jdoe')]);
         $this->manager(new ClientProfile(hostbillUser: 'jdoe', storedUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/hb-1'], $this->userPuts());
         self::assertSame(0, $this->adminT->remaining());
@@ -216,7 +217,7 @@ final class ServiceManagerClientTest extends TestCase
 
     public function testLegacyUserInServiceTenantIsKept(): void
     {
-        $this->queueUnsuspend([self::row('hb-1')]);
+        $this->queueUnsuspend([self::row('hb-1')], [self::row('hb-1')]);   // legacy name found, then read for its status
         $this->manager(new ClientProfile(hostbillUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/hb-1'], $this->userPuts());
         self::assertSame(0, $this->adminT->remaining());
@@ -241,7 +242,7 @@ final class ServiceManagerClientTest extends TestCase
     /** @return iterable<string,array{string}> */
     public static function clientUserOps(): iterable
     {
-        foreach (['unsuspend', 'listKeys', 'deleteAllKeys'] as $op) {
+        foreach (['listKeys', 'deleteAllKeys'] as $op) {
             yield $op => [$op];
         }
     }
@@ -263,7 +264,6 @@ final class ServiceManagerClientTest extends TestCase
             try {
                 $m = $this->manager($profile);
                 match ($op) {
-                    'unsuspend' => $m->unsuspend('1', []),
                     'listKeys' => $m->listKeys('1'),
                     'deleteAllKeys' => $m->deleteAllKeys('1'),
                 };

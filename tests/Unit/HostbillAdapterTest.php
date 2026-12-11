@@ -931,7 +931,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_config = ['maxiofs_bucket_name' => ['value' => '', 'type' => 'input']];
         $tenant = ['id' => 't1', 'name' => 'hb-7-42', 'display_name' => 'hb-7-42', 'description' => 'HostBill service 42', 'status' => 'active', 'max_storage_bytes' => 0, 'max_bandwidth_bytes_per_sec' => 0,
             'max_buckets' => 1, 'max_access_keys' => 1, 'current_storage_bytes' => 0, 'current_buckets' => 0, 'current_access_keys' => 0];
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(201, self::ok($tenant))                              // tenant search, POST /tenants
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok($tenant))                              // tenant search, POST /tenants
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())       // 3 roles
             ->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok())                                     // customer user
@@ -948,7 +948,7 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->keyModule();
         $m->account_config['maxiofs_bucket_name'] = ['value' => '', 'type' => 'input'];
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(201, self::ok(self::keyTenant(0)));
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok(self::keyTenant(0)));
         for ($i = 0; $i < 3; $i++) {
             $t->queue(200, self::ok());
         }
@@ -1052,7 +1052,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_details = ['id' => '42', 'client_id' => '7'];
         $m->client_data = ['id' => '7', 'companyname' => 'Example Corp'];
         $m->setOption('TenantDescription', 'Client {client_id} - {service_id} - {company}');
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);   // tenant search, POST /tenants
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);   // tenant search, POST /tenants
         $m->useTransport($t);
         self::assertFalse($m->Create());
         $post = array_values(array_filter($t->requests, static fn ($r) => str_ends_with($r['url'], '/api/v1/tenants') && $r['method'] === 'POST'));
@@ -1079,7 +1079,7 @@ final class HostbillAdapterTest extends TestCase
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '7'];
         $m->client_data = ['id' => '7', 'companyname' => ' Example Corp ', 'firstname' => 'Alice', 'lastname' => 'Martin'];
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);  // tenant search, POST
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);  // tenant search, POST
         $m->useTransport($t);
         self::assertFalse($m->Create());
         $post = array_values(array_filter($t->requests, static fn ($r) => str_ends_with($r['url'], '/api/v1/tenants') && $r['method'] === 'POST'));
@@ -1176,7 +1176,7 @@ final class HostbillAdapterTest extends TestCase
     /** Create of a new key-profile service up to the key list (excluded): tenant, 3 roles, user, bucket 1201-archive, sync, user check. */
     private function keyCreateQueue(string $role = 'hb-credentials-archive'): FakeTransport
     {
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok(self::keyTenant(0)));
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok(self::keyTenant(0)));
         for ($i = 0; $i < 3; $i++) {
             $t->queue(200, self::ok());
         }
@@ -1489,7 +1489,7 @@ final class HostbillAdapterTest extends TestCase
         $m->setOption('NameSuffix', 'S3 Storage');
         $m->account_details = ['id' => '42', 'client_id' => '7'];
         $m->client_data = ['id' => '7', 'companyname' => 'Acme'];
-        $t = $this->okLogin()->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
+        $t = $this->okLogin()->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
         $m->useTransport($t);
         self::assertFalse($m->Create());
         $post = array_values(array_filter($t->requests, static fn ($r) => str_ends_with($r['url'], '/api/v1/tenants') && $r['method'] === 'POST'));

@@ -119,6 +119,7 @@ final class ServiceManagerUserIdTest extends TestCase
     private function queueNewTenantAndRoles(): void
     {
         $this->t->queue(200, self::ok([]))                                   // GET /tenants: absent
+            ->queue(200, self::ok([]))                                       // GET /users: name free
             ->queue(201, self::ok($this->tenantRow()));                      // POST /tenants
         $this->queueRoles();
         $this->t->queue(200, self::ok([]))                                   // GET /tenants/t1/users: absent
@@ -196,5 +197,18 @@ final class ServiceManagerUserIdTest extends TestCase
         foreach ($this->calls() as $call) {
             self::assertStringStartsWith('GET ', $call);
         }
+    }
+
+    public function testNewServiceWithAUsernameTakenElsewhereWritesNothing(): void
+    {
+        $this->t->queue(200, self::ok([]))                                   // GET /tenants: absent
+            ->queue(200, self::ok([self::userRow('user-9', ['x'], 't9')])); // GET /users: hb-1 taken in t9
+        try {
+            $this->m->provision('1', $this->state(), null, 'Long-Password-123');
+            self::fail('exception expected');
+        } catch (MaxiofsError $e) {
+            self::assertSame(MaxiofsError::CONFLICT, $e->type);
+        }
+        self::assertSame(['GET /tenants', 'GET /users'], $this->calls());
     }
 }

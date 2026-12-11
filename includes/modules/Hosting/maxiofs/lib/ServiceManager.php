@@ -14,8 +14,6 @@ final class ServiceManager
     private array $verifiedUsers = [];
     /** @var array<string,string> MaxIOFS user ID of the customer user, by service */
     private array $userIds = [];
-    /** @var array<string,array<string,mixed>> row of the customer user when it was verified, by service */
-    private array $userRows = [];
     /** @var array<string,array<string,array<string,mixed>>> users just created, by tenant then username, until their next read */
     private array $createdUsers = [];
 
@@ -172,6 +170,8 @@ final class ServiceManager
             if ($bucket !== null) {
                 $this->assertBucketNameAvailable($bucket);
             }
+            // A customer username held elsewhere is refused before the tenant is created.
+            $this->assertUsernameFree($this->clientUser($sid), '');
             $tenant = $this->createTenant($sid, $s);
         }
         $tid = (string) $tenant['id'];
@@ -359,9 +359,14 @@ final class ServiceManager
     {
         $tid = $this->tenantId($sid);
         if ($users === []) {
-            $user = $this->tenantClientUser($sid, $tid);                            // before any write
-            $active = strtolower((string) ($this->userRows[$sid]['status'] ?? '')) === 'active';
-            $ids = $active ? [] : [$user => $this->userIds[$sid]];
+            // Read now, before any write: the customer user only, if it is inactive. A customer user the customer
+            // deleted does not keep the tenant inactive.
+            $user = $this->clientUser($sid, $tid);
+            $row = $this->findTenantUser($tid, $user);
+            if ($row === null) {
+                $this->log->log('user.unsuspend_skipped', ['user' => $user]);
+            }
+            $ids = $row === null || strtolower((string) ($row['status'] ?? '')) === 'active' ? [] : [$user => self::userId($row)];
         } else {
             $present = [];
             foreach ($this->tenantUsers($tid) as $u) {
@@ -701,7 +706,6 @@ final class ServiceManager
     {
         $this->verifiedUsers[$sid] = true;
         $this->userIds[$sid] = self::userId($u);
-        $this->userRows[$sid] = $u;
     }
 
     /**

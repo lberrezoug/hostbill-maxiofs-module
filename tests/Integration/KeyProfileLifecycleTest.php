@@ -16,9 +16,9 @@ use Tests\Support\LabEnv;
 
 /**
  * Key profile on the LAB, tenant hbtest-<sid>: Archive (GOVERNANCE:1) and Veeam (APP) services.
- * Create (description, suffixed displayed name, single bucket, kept key) → console login accepted in Archive, refused in Veeam → S3 with the key:
+ * Create (description, suffixed displayed name, single bucket, kept key) -> console login accepted in Archive, refused in Veeam -> S3 with the key:
  * objects allowed; bucket creation/deletion, Object Lock configuration and GOVERNANCE bypass refused; object retention
- * refused in Archive, accepted in Veeam; Legal Hold accepted in both → regenerateKey → forced termination (retention and Legal Hold
+ * refused in Archive, accepted in Veeam; Legal Hold accepted in both -> regenerateKey -> forced termination (retention and Legal Hold
  * included). Never COMPLIANCE; GOVERNANCE retentions under one day.
  */
 final class KeyProfileLifecycleTest extends TestCase
@@ -62,7 +62,7 @@ final class KeyProfileLifecycleTest extends TestCase
             [$ak, $sk] = [$key['accessKey'], $key['secretKey']];
 
             // Console: Archive (GOVERNANCE default) has console:Access and the password given at creation works; Veeam (APP)
-            // has none, even with a known password set by the admin for this test (console_api.go:830-833 → 403).
+            // has none, even with a known password set by the admin for this test (console_api.go:830-833 -> 403).
             if ($retention) {
                 $m->changePassword($sid, $pw);
                 self::assertSame(MaxiofsError::ACCESS_DENIED, LabEnv::loginRefusal($r['user'], $pw), 'connexion console APP');

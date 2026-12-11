@@ -12,9 +12,9 @@ require_once __DIR__ . '/../../includes/modules/Hosting/maxiofs/class.maxiofs.ph
 
 /**
  * Archive service (credentials profile, GOVERNANCE:1) through the HostBill adapter, on the LAB, tenant hbtest-<client>-<sid>.
- * Create keeps the console password (option2) and the key (option5/option7) → the customer logs in to the console with that
- * password and deletes their own S3 key (the console allows it) → S3 refuses the old key → "Regenerate key"
- * (adminRegenerateKey) → the new key works in S3 and is what the adapter stores. Terminate in finally.
+ * Create keeps the console password (option2) and the key (option5/option7) -> the customer logs in to the console with that
+ * password and deletes their own S3 key (the console allows it) -> S3 refuses the old key -> "Regenerate key"
+ * (adminRegenerateKey) -> the new key works in S3 and is what the adapter stores. Terminate in finally.
  */
 final class ConsoleArchiveTest extends TestCase
 {
