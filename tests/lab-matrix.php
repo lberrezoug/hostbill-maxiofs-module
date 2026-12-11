@@ -19,7 +19,10 @@ declare(strict_types=1);
  *    bypass, bucket creation/deletion, Object Lock configuration, versioning, bucket policy, user and key creation refused.
  *  - credentials-app (APP): object retention (GOVERNANCE, one day at most) and Legal Hold accepted; lifecycle,
  *    bucket creation/deletion, Object Lock configuration, console login refused.
- *  - end of each combo: terminate() with retention / Legal Hold still active, tenant absent afterwards.
+ *  - console also turns Object Lock on for an existing versioned bucket (allowed by its default role); a canned ACL at
+ *    bucket creation is refused on MaxIOFS 1.12 and later.
+ *  - end of each combo: terminate(). With a legal hold active (archive) MaxIOFS refuses it and nothing is deleted;
+ *    the service is reactivated, the holds lifted, and terminate() deletes the tenant (GOVERNANCE retention included).
  * Other checks (life cycle, quotas, bandwidth): tests/Integration/.
  * Usage: bin/php-docker tests/lab-matrix.php [console|archive|app]   (local LAB only, tenants hbtest-*)
  */
@@ -99,6 +102,9 @@ if (empty(LabEnv::secrets()['svc_password']) || !@fsockopen((string) parse_url(L
     exit(2);
 }
 $only = $argv[1] ?? '';
+// MaxIOFS 1.12 reads x-amz-acl at bucket creation and asks s3:PutBucketAcl for it; earlier versions ignore it.
+$lab112 = version_compare((string) preg_replace('/[^0-9.].*$/', '', LabEnv::adminClient()->serverVersion()), '1.12.0', '>=');
+$aclAtCreation = version_compare((string) preg_replace('/[^0-9.].*$/', '', LabEnv::adminClient()->serverVersion()), '1.12.0', '>=');
 $c = new Config(prefix: 'hbtest');
 $m = LabEnv::manager($c);
 $admin = LabEnv::adminClient();
@@ -137,7 +143,7 @@ try {
     foreach ($only === '' || $only === 'console' ? ['0', 'GOVERNANCE:1'] : [] as $lock) {
         $combo = "console lock=$lock";
         $sid = LabEnv::uniqueServiceId();
-        $s = DesiredState::fromOptions(['storage' => '1', 'buckets' => '4', 'keys' => '1', 'objectlock' => $lock], $c);
+        $s = DesiredState::fromOptions(['storage' => '1', 'buckets' => '6', 'keys' => '1', 'objectlock' => $lock], $c);
         [$b, $cb, $ol] = ["hbtest-$sid-1", "hbtest-$sid-c", "hbtest-$sid-l"];
         $wide = false;
         try {
@@ -180,6 +186,17 @@ try {
                 ck($combo, $tmp, "put-bucket-versioning Enabled ($who)", true,
                     "s3api put-bucket-versioning --bucket $bk --versioning-configuration Status=Enabled");
             }
+            // Object Lock turned on for an existing versioned bucket: the console role holds the right; MaxIOFS 1.12 and
+            // later allow it, earlier versions only at bucket creation.
+            $xb = "hbtest-$sid-x";
+            ck($combo, $tmp, 'create-bucket (own, for Object Lock later)', true, "s3api create-bucket --bucket $xb");
+            ck($combo, $tmp, 'put-bucket-versioning Enabled (later Object Lock)', true,
+                "s3api put-bucket-versioning --bucket $xb --versioning-configuration Status=Enabled");
+            ck($combo, $tmp, 'put-object-lock-configuration on an existing bucket', $lab112,
+                "s3api put-object-lock-configuration --bucket $xb --object-lock-configuration $lockConf", 'InvalidBucketState');
+            // A canned ACL at creation, even private, asks s3:PutBucketAcl on MaxIOFS 1.12.
+            ck($combo, $tmp, 'create-bucket with x-amz-acl private', !$aclAtCreation,
+                "s3api create-bucket --bucket hbtest-$sid-a --acl private");
             ck($combo, $tmp, 'put-bucket-versioning Suspended (own)', true,
                 "s3api put-bucket-versioning --bucket $cb --versioning-configuration Status=Suspended");
             ck($combo, $tmp, 'put-object-tagging', true, "s3api put-object-tagging --bucket $b --key a.txt --tagging $tagging");
@@ -270,9 +287,9 @@ try {
             @unlink($tmp);
             try {
                 $t = $m->terminate($sid);
-                note($t['deleted'] && $m->findTenant($sid) === null, "$combo  terminate : {$t['report']}");
+                note($t['deleted'] && $m->findTenant($sid) === null, "$combo  terminate: {$t['report']}");
             } catch (\Throwable $e) {
-                note(false, "$combo  terminate : exception " . $e->getMessage());
+                note(false, "$combo  terminate: exception " . $e->getMessage());
             }
             if ($wide) {
                 try {
@@ -427,7 +444,7 @@ try {
                     'password' => Names::consolePassword(), 'email' => 'z@lab.invalid', 'roles' => ['hbtest-credentials-archive']])));
                 $cc('create access key', false, $con('POST', "/users/$enc/access-keys"), 'manage API keys');
             }
-            // Leave the Legal Hold ON before terminate (archive) / the retention in place (app).
+            // Leave the Legal Hold ON before terminate (archive: MaxIOFS refuses the deletion) / the retention in place (app).
             if ($archive) {
                 ck($combo, $tmp, 'put-object-legal-hold ON (before terminate)', true,
                     "s3api put-object-legal-hold --bucket $b --key a.txt --legal-hold Status=ON");
@@ -436,13 +453,30 @@ try {
             $fail++;
             echo "FAIL    $combo  exception: " . get_class($e) . ': ' . $e->getMessage() . "\n";
         } finally {
-            @unlink($tmp);
             try {
                 $t = $km->terminate($sid);
-                note($t['deleted'] && $km->findTenant($sid) === null, "$combo  terminate with Legal Hold / retention active : {$t['report']}");
+                if (!$t['deleted']) {
+                    // MaxIOFS keeps a tenant while a legal hold remains: reactivate, lift every hold, terminate again.
+                    note(str_starts_with($t['report'], 'Nothing was deleted and the tenant is suspended'),
+                        "$combo  terminate refused while a legal hold is active: {$t['report']}");
+                    $km->unsuspend($sid, []);
+                    LabEnv::waitStatus(static fn (): int => aws($tmp, "s3api list-objects-v2 --bucket $b")[0] === 0 ? 200 : 0, 200);
+                    $versions = json_decode(aws($tmp, "s3api list-object-versions --bucket $b --output json")[1], true) ?: [];
+                    $lifted = true;
+                    foreach ($versions['Versions'] ?? [] as $v) {
+                        $lifted = aws($tmp, "s3api put-object-legal-hold --bucket $b --key {$v['Key']} --version-id {$v['VersionId']}"
+                            . ' --legal-hold Status=OFF')[0] === 0 && $lifted;
+                    }
+                    note($lifted, "$combo  legal holds lifted on every version after reactivation");
+                    $t = $km->terminate($sid);
+                } elseif ($archive) {
+                    note(false, "$combo  terminate with a legal hold active was not refused");
+                }
+                note($t['deleted'] && $km->findTenant($sid) === null, "$combo  terminate: {$t['report']}");
             } catch (\Throwable $e) {
-                note(false, "$combo  terminate : exception " . $e->getMessage());
+                note(false, "$combo  terminate: exception " . $e->getMessage());
             }
+            @unlink($tmp);
         }
     }
 } finally {
