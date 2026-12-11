@@ -633,7 +633,7 @@ final class HostbillAdapterTest extends TestCase
     public function testModuleIdentityAndServerFieldsV2(): void
     {
         $p = (new \ReflectionClass(\maxiofs::class))->getDefaultProperties();
-        self::assertSame('2.4.0', $p['version']);
+        self::assertSame('2.5.0', $p['version']);
         self::assertSame('MaxIOFS S3 object storage: tenant, quotas, console access, options by role', $p['description']);
         self::assertTrue($p['serverFields']['field1']);
         self::assertTrue($p['serverFields']['field2']);

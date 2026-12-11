@@ -23,7 +23,7 @@ class maxiofs extends HostingModule
 {
     protected $modname = 'MaxIOFS';
     protected $description = 'MaxIOFS S3 object storage: tenant, quotas, console access, options by role';
-    protected $version = '2.4.0';
+    protected $version = '2.5.0';
 
     /** Admin actions of the service (EasyDCIM form: method => label). */
     protected $commands = [
