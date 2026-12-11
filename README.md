@@ -36,11 +36,11 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 
 | | |
 |---|---|
-| **Two product profiles** | `console`: the client logs in to the MaxIOFS web console and manages their own buckets, access keys and users within the purchased quotas.<br>`credentials`: no console; the module creates a single bucket and one S3 access key, stored in HostBill and shown to the client. |
-| **Per-tenant quotas** | Storage, number of buckets, number of access keys. |
-| **Optional features** | CORS, Versioning, Object Lock (GOVERNANCE, COMPLIANCE or application-managed retention). |
-| **Least privilege** | Permissions come from shared global roles. Clients can never enable Object Lock themselves, bypass a retention, or edit policies, ACLs or replication. |
-| **Full lifecycle** | Suspension blocks both S3 and console access; termination deletes the tenant after a safety check on COMPLIANCE retention. |
+| **Two product profiles** | `console`: the client logs in to the MaxIOFS web console and manages their own buckets, access keys and users within the purchased quotas.<br>`credentials`: the module creates a single bucket and one S3 access key, stored in HostBill and shown to the client. Offers with a retention period also get a restricted web console. |
+| **Per-tenant limits** | Storage, number of buckets, number of access keys, bandwidth. |
+| **Object Lock** | GOVERNANCE, COMPLIANCE or application-managed retention on the bucket created by the module. |
+| **Least privilege** | One global role per profile. Clients never get bucket policies, ACL changes, public access, website hosting or replication. |
+| **Full lifecycle** | Suspension blocks both S3 and console access; termination deletes the tenant and everything it holds. |
 | **Client area widgets** | Console Access, S3 Credentials and a usage Dashboard, all translatable. |
 | **Safe operations** | Idempotent (an interrupted creation can be replayed), per-service locking, automatic retry when MaxIOFS is busy, log file with secrets masked. |
 
@@ -50,7 +50,7 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 |---|---|
 | HostBill | Tested with build 2026-11-10 |
 | PHP | 8.3, with the `curl` extension |
-| MaxIOFS | 1.10.1 (commit `1d7324f`) or later; earlier versions lack required fixes |
+| MaxIOFS | 1.11.0 |
 
 The HostBill server must reach the MaxIOFS console API, and the log folder (default `/home/hostbill/templates_c/`) must be writable by HostBill.
 
@@ -60,7 +60,7 @@ The HostBill server must reach the MaxIOFS console API, and the log folder (defa
 
    ```bash
    sha256sum -c SHA256SUMS --ignore-missing
-   tar xzf hostbill-maxiofs-1.0.0.tar.gz -C <HOSTBILL_ROOT>
+   tar xzf hostbill-maxiofs-<version>.tar.gz -C <HOSTBILL_ROOT>
    ```
 
    Or copy the folder from this repository:
@@ -116,7 +116,6 @@ Click **Test Connection**. The test logs in, checks that the account is a global
 | NameSuffix | Appended to the company name in the tenant display name, e.g. `S3 Storage` | empty |
 | TenantDescription | Tenant description; accepts `{client_id}`, `{service_id}`, `{company}` | `HostBill service {service_id}` |
 | Unit | Bytes per storage unit: `1000000000` (GB) or `1073741824` (GiB) | `1000000000` |
-| BaseActions | Comma-separated S3 actions for the base role; empty uses a safe default list. Dangerous actions (policies, ACLs, Object Lock, retention bypass, wildcards…) are refused | empty |
 | LogFile | Absolute path ending in `.log` | `/home/hostbill/templates_c/maxiofs.log` |
 
 ### 4. Configurable options (Components → Forms)
@@ -128,8 +127,7 @@ Create the Forms you need and set their **variable name** (Advanced tab) exactly
 | `maxiofs_storage` | text or list | Storage quota in units (`0` = unlimited) |
 | `maxiofs_buckets` | text or list | Maximum number of buckets (minimum 1) |
 | `maxiofs_keys` | text or list | Maximum number of access keys for the whole tenant (minimum 1) |
-| `maxiofs_cors` | checkbox | Allows the client to manage CORS |
-| `maxiofs_versioning` | checkbox | Allows the client to manage versioning |
+| `maxiofs_bandwidth` | text or list | Bandwidth limit of the tenant in Mbit/s (`0` or empty = unlimited); it limits the client's S3 traffic |
 | `maxiofs_objectlock` | text | Object Lock setting of the bucket created by the module (see below) |
 | `maxiofs_bucket_name` | text | Bucket created at order time; empty = no bucket. **Make it required for the `credentials` profile** |
 
@@ -152,7 +150,7 @@ In the product's **Client Functions** tab, click *Refresh available functions* a
 
 | Widget | Profile | Shows |
 |---|---|---|
-| Console Access | `console` | Console URL, username, password, link to the console |
+| Console Access | `console`, and `credentials` with a GOVERNANCE or COMPLIANCE retention | Console URL, username, password, link to the console |
 | S3 Credentials | `credentials` | S3 endpoint, bucket, Access Key ID, Secret Access Key |
 | Dashboard | all | Buckets used and storage used against the purchased quota |
 
@@ -165,7 +163,7 @@ In the product's **Client Functions** tab, click *Refresh available functions* a
 |---|---|---|---|
 | Profile | `console` | `credentials` | `credentials` |
 | `maxiofs_objectlock` | `0` | `GOVERNANCE:30` | `APP` |
-| Console access | yes | no | no |
+| Console access | full | restricted (archive role) | no |
 | Buckets | created by the client | one, created by the module | one, created by the module |
 | Access key | created by the client | created by the module | created by the module |
 
@@ -180,7 +178,7 @@ When an order is accepted, the module:
 1. creates the tenant `<prefix>-<client id>-<service id>` with its quotas, display name and description;
 2. creates or updates the shared global roles;
 3. creates the client user, named after the HostBill service username when valid (otherwise `<prefix>-<service id>`), with the client's email address;
-4. `console` profile: generates a console password, stored in the service details (never logged);
+4. `console` profile, and `credentials` with a retention: generates a console password, stored in the service details (never logged);
 5. creates the bucket if a name was entered, with Object Lock as configured;
 6. `credentials` profile: creates the single access key and stores it in the service details.
 
@@ -188,15 +186,15 @@ With the `console` profile, the module creates **no access key**: the client cre
 
 ### Roles
 
-| Role | Granted when | Allows |
-|---|---|---|
-| `<prefix>-std` | `console` profile | Console access, own keys, creating users within the tenant (capped at the client's own rights), bucket creation and deletion, object operations |
-| `<prefix>-cors` | CORS enabled | Read, write and delete bucket CORS |
-| `<prefix>-versions` | Versioning enabled | Manage bucket versioning and object versions |
-| `<prefix>-credentials` | `credentials` profile | Object operations on the existing bucket, read versioning and Object Lock settings; no console |
-| `<prefix>-retention` | `credentials` profile with `APP` | Set object retention and legal hold (for backup software) |
+Each client user holds exactly one global role; synchronisation repairs it.
 
-Never granted: enabling Object Lock on a bucket, bypassing a GOVERNANCE retention, bucket policies, ACLs, replication, website hosting, notifications. The native MaxIOFS `tenant-admin` role is never used.
+| Role | Granted to | Allows |
+|---|---|---|
+| `<prefix>-console` | `console` profile | Console access, own keys, users within the tenant (capped at the client's own rights), buckets, objects, versioning, Object Lock on the client's buckets (retention, legal hold, GOVERNANCE bypass), CORS, lifecycle, encryption, notifications, inventory; read-only access logging and ACLs |
+| `<prefix>-credentials-archive` | `credentials` profile with a GOVERNANCE or COMPLIANCE retention | Objects and versions on the existing bucket, legal hold, lifecycle, read-only Object Lock settings, sign-in to the console (no key or user management) |
+| `<prefix>-credentials-app` | `credentials` profile with `APP` | Objects and versions on the existing bucket, object retention and legal hold, restore; no console |
+
+Never granted: bucket policies, ACL changes, public access settings, website hosting, replication, access logging changes, IAM. The native MaxIOFS `tenant-admin` role is never used.
 
 ### Plan changes and synchronisation
 
@@ -204,8 +202,7 @@ Never granted: enabling Object Lock on a bucket, bypassing a GOVERNANCE retentio
 
 - Lowering a quota below current usage is refused and nothing is changed.
 - Switching a service between the `console` and `credentials` profiles is refused: sell it as a new service.
-- Disabling CORS or Versioning also removes the existing CORS rules and suspends versioning on the client's buckets (no version is deleted, and Object Lock buckets are never touched).
-- Synchronisation never creates a bucket.
+- Synchronisation never creates a bucket and never creates or deletes an access key: a missing key is reported ("S3 access key missing: use Regenerate key").
 
 ### Admin commands
 
@@ -214,7 +211,7 @@ Never granted: enabling Object Lock on a bucket, bypassing a GOVERNANCE retentio
 | Synchronize | all | Reapplies the target state and reports usage and warnings |
 | Revoke access keys | `console` | Deletes all of the client's keys (lost or compromised key); the client creates a new one in the console |
 | Regenerate key | `credentials` | Replaces the access key and updates the widget |
-| Change Password | `console` | Sets a new console password |
+| Change Password | `console`, and `credentials` with a retention | Sets a new console password |
 
 If the client changes their password in the console, HostBill still shows the old one: set it again with *Change Password*.
 
@@ -224,21 +221,19 @@ If the client changes their password in the console, HostBill still shows the ol
 
 ### Termination
 
-*Terminate* is the only action that deletes data. It:
+*Terminate* is the only action that deletes data. It suspends the tenant, then deletes it with all its buckets, objects, users and keys, and clears the stored credentials.
 
-1. suspends the tenant;
-2. checks every Object Lock bucket and **refuses** if one has a default COMPLIANCE retention or cannot be read. Nothing is deleted, the service stays suspended, and the case is handled manually;
-3. otherwise deletes the tenant with all its buckets, objects, users and keys, and clears the stored credentials.
+MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module reports the reason. Objects under GOVERNANCE retention are deleted.
 
 > [!CAUTION]
-> The deletion also removes objects under GOVERNANCE retention, under legal hold, or with a per-object COMPLIANCE retention set by an application. Check the content with the client before terminating, and keep automatic termination disabled.
+> Check the content with the client before terminating, and keep automatic termination disabled.
 
 ## Client area translation
 
 Every widget text is English by default and can be translated in *Language settings → (language) → Custom section*, using these keys:
 
 <details>
-<summary>Translation keys (20)</summary>
+<summary>Translation keys (21)</summary>
 
 | Key | Default text |
 |---|---|
@@ -255,6 +250,7 @@ Every widget text is English by default and can be translated in *Language setti
 | `mxs_secret_access_key` | Secret Access Key |
 | `mxs_show_secret` | click here to show secret |
 | `mxs_credentials_missing` | Credentials not available, please contact support |
+| `mxs_password_not_set` | Password not set: contact support |
 | `mxs_dashboard` | Dashboard |
 | `mxs_total_buckets` | Total Buckets |
 | `mxs_storage_used` | Storage Used |

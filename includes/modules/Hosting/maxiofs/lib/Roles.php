@@ -3,14 +3,12 @@ declare(strict_types=1);
 
 namespace Maxiofs;
 
-/** Definition of the global roles (managed policies) and selection of the wanted roles for a state. */
+/** Definition of the global roles (managed policies) and selection of the wanted role for a state. */
 final class Roles
 {
-    public const STD = 'std';
-    public const CORS = 'cors';
-    public const VERSIONS = 'versions';
-    public const CREDENTIALS = 'credentials';
-    public const RETENTION = 'retention';
+    public const CONSOLE = 'console';
+    public const CREDENTIALS_ARCHIVE = 'credentials-archive';
+    public const CREDENTIALS_APP = 'credentials-app';
 
     public static function name(Config $c, string $key): string
     {
@@ -26,37 +24,21 @@ final class Roles
             return $a;
         };
         return [
-            self::STD => $sorted([...Config::STD_FIXED, ...$c->baseActions]),
-            self::CORS => $sorted(Config::CORS),
-            self::VERSIONS => $sorted(Config::VERSIONING),
-            self::CREDENTIALS => $sorted(Config::CREDENTIALS_ROLE),
-            self::RETENTION => $sorted(Config::RETENTION_ROLE),
+            self::CONSOLE => $sorted(Config::CONSOLE_ROLE),
+            self::CREDENTIALS_ARCHIVE => $sorted(Config::CREDENTIALS_ARCHIVE_ROLE),
+            self::CREDENTIALS_APP => $sorted(Config::CREDENTIALS_APP_ROLE),
         ];
     }
 
-    /** @return list<string> full names wanted for this state, sorted */
+    /** @return list<string> exactly one full role name: each customer user holds a single role */
     public static function wanted(Config $c, DesiredState $s): array
     {
-        if ($s->profile->isCredentials()) {
-            // Credentials profile: no console, no CORS/versioning roles; retention extras only with Object Lock APP.
-            $keys = [self::CREDENTIALS];
-            if ($s->lock->mode === LockMode::APP) {
-                $keys[] = self::RETENTION;
-            }
-            $names = array_map(static fn (string $k): string => self::name($c, $k), $keys);
-            sort($names);
-            return $names;
-        }
-        $keys = [self::STD];
-        if ($s->cors) {
-            $keys[] = self::CORS;
-        }
-        if ($s->versioning) {
-            $keys[] = self::VERSIONS;
-        }
         // Console profile with Object Lock APP never gets here: DesiredState refuses it.
-        $names = array_map(static fn (string $k): string => self::name($c, $k), $keys);
-        sort($names);
-        return $names;
+        $key = match (true) {
+            !$s->profile->isCredentials() => self::CONSOLE,
+            $s->lock->mode === LockMode::APP => self::CREDENTIALS_APP,
+            default => self::CREDENTIALS_ARCHIVE,
+        };
+        return [self::name($c, $key)];
     }
 }

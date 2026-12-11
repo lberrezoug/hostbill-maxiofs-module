@@ -30,7 +30,7 @@ class widget_mxs_credentials extends HostingWidget
         }
         $view = ['uid' => $uid, 'state' => 'ok', 's3Url' => $a['s3Url'], 'bucket' => $a['bucket']];
         if ($a['accessKey'] === '' || ($a['secretKey'] ?? '') === '') {
-            // No empty key value is ever shown: the key is repaired by the next synchronization or by the admin.
+            // No empty key value is ever shown: the admin regenerates it with "Regenerate key".
             $view['state'] = 'missing';
             return ['mxs_credentials.tpl', $view];
         }
