@@ -60,6 +60,8 @@ class maxiofs extends HostingModule
         'Profile' => ['value' => 'console', 'type' => 'select', 'default' => ['console', 'credentials'], 'description' => 'console = web console access; credentials = one S3 key kept by the module, no console'],
         'TenantDescription' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Tenant description; variables {client_id}, {service_id}, {company} (empty = HostBill service {service_id})'],
         'NameSuffix' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Suffix of the tenant display name (e.g. S3 Storage)'],
+        'RoleAdd' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Actions added to the default role of the profile, separated by commas (e.g. s3:PutBucketPolicy)'],
+        'RoleRemove' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Actions removed from the default role of the profile, separated by commas (e.g. s3:PutObjectRetention)'],
         'LogFile' => ['value' => '/home/hostbill/templates_c/maxiofs.log', 'type' => 'input', 'default' => '/home/hostbill/templates_c/maxiofs.log', 'description' => 'Path of the module log file (Monolog format)'],
     ];
 
@@ -748,7 +750,8 @@ class maxiofs extends HostingModule
     private function config()
     {
         $o = fn ($k) => $this->options[$k]['value'] ?? null;
-        return Config::fromArray(['prefix' => $o('Prefix') ?: 'hb', 'unit_bytes' => (int) ($o('Unit') ?: 1000000000)]);
+        return Config::fromArray(['prefix' => $o('Prefix') ?: 'hb', 'unit_bytes' => (int) ($o('Unit') ?: 1000000000),
+            'role_add' => (string) ($o('RoleAdd') ?? ''), 'role_remove' => (string) ($o('RoleRemove') ?? '')]);
     }
 
     private function desired() { return DesiredState::fromOptions($this->optionValues(), $this->config()); }

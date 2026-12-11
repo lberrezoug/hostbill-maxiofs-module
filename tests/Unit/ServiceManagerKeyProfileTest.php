@@ -464,6 +464,8 @@ final class ServiceManagerKeyProfileTest extends TestCase
         yield 'old retention to console' => ['console', ['hb-credentials', 'hb-retention']];
         yield 'old std to key' => ['credentials', ['hb-std']];
         yield 'old std cors versions to key' => ['credentials', ['hb-cors', 'hb-std', 'hb-versions']];
+        yield 'adjusted console to key' => ['credentials', ['hb-console-1a2b3c4d']];
+        yield 'adjusted archive to console' => ['console', ['hb-credentials-archive-0f0f0f0f']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('profileChanges')]

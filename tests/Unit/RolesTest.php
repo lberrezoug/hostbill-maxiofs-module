@@ -209,4 +209,85 @@ final class RolesTest extends TestCase
             }
         }
     }
+
+    private const NO_OBJECT_LOCK = ['s3:PutBucketObjectLockConfiguration', 's3:PutObjectRetention', 's3:PutObjectLegalHold',
+        's3:BypassGovernanceRetention'];
+
+    public function testDefaultRoleNamesAreUnchangedWithoutAdjustment(): void
+    {
+        $c = new Config();
+        self::assertSame('hb-console', Roles::name($c, Roles::CONSOLE));
+        self::assertSame('hb-credentials-archive', Roles::name($c, Roles::CREDENTIALS_ARCHIVE));
+        self::assertSame('hb-credentials-app', Roles::name($c, Roles::CREDENTIALS_APP));
+    }
+
+    public function testRemovedActionsLeaveTheConsoleRoleAndRenameIt(): void
+    {
+        $c = new Config(roleRemove: self::NO_OBJECT_LOCK);
+        $console = Roles::definitions($c)[Roles::CONSOLE];
+        foreach (self::NO_OBJECT_LOCK as $a) {
+            self::assertNotContains($a, $console);
+        }
+        self::assertContains('s3:PutBucketVersioning', $console);
+        self::assertContains('maxiofs:TenantAdmin', $console);
+        $final = self::sorted(array_diff(self::CONSOLE_EXPECTED, self::NO_OBJECT_LOCK));
+        self::assertSame('hb-console-' . substr(hash('sha256', implode(',', $final)), 0, 8), Roles::name($c, Roles::CONSOLE));
+    }
+
+    public function testSameFinalListGivesTheSameName(): void
+    {
+        $a = new Config(roleRemove: ['s3:PutObjectRetention', 's3:PutBucketObjectLockConfiguration']);
+        $b = new Config(roleRemove: ['s3:PutBucketObjectLockConfiguration', 's3:PutObjectRetention', 's3:PutObjectRetention']);
+        self::assertSame(Roles::name($a, Roles::CONSOLE), Roles::name($b, Roles::CONSOLE));
+        // An adjustment that leaves the list as it is keeps the default name.
+        $same = new Config(roleRemove: ['s3:PutBucketWebsite']);
+        self::assertSame('hb-console', Roles::name($same, Roles::CONSOLE));
+    }
+
+    public function testAddedActionIsGranted(): void
+    {
+        $c = new Config(roleAdd: ['s3:PutBucketPolicy']);
+        self::assertContains('s3:PutBucketPolicy', Roles::definitions($c)[Roles::CONSOLE]);
+        self::assertMatchesRegularExpression('/^hb-console-[0-9a-f]{8}\z/', Roles::name($c, Roles::CONSOLE));
+        self::assertSame(['hb-console-' . substr(Roles::name($c, Roles::CONSOLE), -8)], Roles::wanted($c, DesiredState::fromOptions([], $c)));
+    }
+
+    /** @return iterable<string,array{string}> */
+    public static function refusedActions(): iterable
+    {
+        yield 'wildcard' => ['s3:*'];
+        yield 'iam' => ['iam:CreateUser'];
+        yield 'sts' => ['sts:AssumeRole'];
+        yield 'super admin' => ['MAXIOFS:superadmin'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedActions')]
+    public function testWildcardIamStsAndSuperAdminAreRefused(string $action): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("Action not allowed in a role: $action");
+        Config::parseActions("s3:GetObject, $action");
+    }
+
+    public function testMalformedActionIsRefused(): void
+    {
+        foreach (['PutObject', 's3:', 's3:Put-Object', 'x:y:z'] as $bad) {
+            try {
+                Config::parseActions($bad);
+                self::fail("accepted: $bad");
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('Invalid action', $e->getMessage(), $bad);
+            }
+        }
+    }
+
+    public function testActionListsAcceptCommasSpacesAndNewLines(): void
+    {
+        self::assertSame(['s3:GetObject', 's3:PutObject', 's3:DeleteObject'],
+            Config::parseActions(" s3:GetObject,s3:PutObject\n s3:DeleteObject ,, "));
+        self::assertSame([], Config::parseActions('  '));
+        $c = Config::fromArray(['role_remove' => 's3:PutObjectRetention s3:PutObjectLegalHold', 'role_add' => '']);
+        self::assertSame(['s3:PutObjectRetention', 's3:PutObjectLegalHold'], $c->roleRemove);
+        self::assertSame([], $c->roleAdd);
+    }
 }

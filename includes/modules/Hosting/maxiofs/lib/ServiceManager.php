@@ -896,11 +896,12 @@ final class ServiceManager
         // including the role names of previous module versions. Same-profile superseded roles (e.g. "<prefix>-std" on a
         // console service) are simply replaced by the wanted role.
         $p = $this->c->prefix . '-';
-        $other = $credentialsProfile
-            ? [Roles::name($this->c, Roles::CONSOLE), $p . 'std', $p . 'cors', $p . 'versions']
-            : [Roles::name($this->c, Roles::CREDENTIALS_ARCHIVE), Roles::name($this->c, Roles::CREDENTIALS_APP),
-                $p . 'credentials', $p . 'retention'];
-        if (array_intersect($other, $have) !== []) {
+        [$otherKeys, $otherLegacy] = $credentialsProfile
+            ? [[Roles::CONSOLE], [$p . 'std', $p . 'cors', $p . 'versions']]
+            : [[Roles::CREDENTIALS_ARCHIVE, Roles::CREDENTIALS_APP], [$p . 'credentials', $p . 'retention']];
+        $other = array_filter($have, fn (string $r): bool => in_array($r, $otherLegacy, true)
+            || array_filter($otherKeys, fn (string $k): bool => Roles::isVariantOf($this->c, $k, $r)) !== []);
+        if ($other !== []) {
             throw new \InvalidArgumentException('Changing between the console and credentials profiles is not supported: a profile change is a new service');
         }
         return $u;

@@ -872,6 +872,45 @@ final class HostbillAdapterTest extends TestCase
             ->queue(200, self::ok([]));
     }
 
+    public function testRoleOptionsAreReadFromTheProduct(): void
+    {
+        $m = $this->connected();
+        $m->account_details = ['id' => '42', 'client_id' => '1201'];
+        $m->setOption('RoleRemove', 's3:PutBucketObjectLockConfiguration, s3:PutObjectRetention');
+        $m->setOption('RoleAdd', '');
+        $t = $this->syncQueue();
+        $m->useTransport($t);
+        self::assertTrue($m->ChangePackage());
+        $roles = array_values(array_filter($t->requests, static fn ($r) => $r['method'] === 'POST' && str_ends_with($r['url'], '/iam/roles')));
+        $console = array_values(array_filter($roles, static fn ($r) => str_starts_with($r['body']['name'], 'hb-console')))[0]['body'];
+        self::assertMatchesRegularExpression('/^hb-console-[0-9a-f]{8}\z/', $console['name']);
+        self::assertStringNotContainsString('s3:PutObjectRetention', $console['permissions']);
+        self::assertStringContainsString('s3:PutBucketVersioning', $console['permissions']);
+        $user = array_values(array_filter($t->requests, static fn ($r) => $r['method'] === 'POST' && str_ends_with($r['url'], '/api/v1/users')))[0];
+        self::assertSame([$console['name']], $user['body']['roles']);
+    }
+
+    public function testRefusedRoleOptionIsAnInvalidConfigurationWithoutRequest(): void
+    {
+        $m = $this->connected();
+        $m->account_details = ['id' => '42', 'client_id' => '1201'];
+        $m->setOption('RoleAdd', 'iam:CreateUser');
+        $t = $this->okLogin();
+        $m->useTransport($t);
+        self::assertFalse($m->ChangePackage());
+        self::assertSame(['Invalid configuration: Action not allowed in a role: iam:CreateUser'], $m->errors);
+        self::assertCount(0, $t->requests);
+    }
+
+    public function testRoleOptionsAreModuleOptions(): void
+    {
+        $o = (new \ReflectionClass(\maxiofs::class))->getDefaultProperties()['options'];
+        foreach (['RoleAdd', 'RoleRemove'] as $k) {
+            self::assertSame('input', $o[$k]['type'], $k);
+            self::assertSame('', $o[$k]['default'], $k);
+        }
+    }
+
     public function testChangePackageNeverCreatesABucketEvenWithNameAndObjectLock(): void
     {
         $m = $this->connected();
