@@ -115,6 +115,20 @@ final class LabEnv
         return [$status, is_string($out) ? $out : ''];
     }
 
+    /**
+     * MaxIOFS ID of a user, looked up by name (GET /users as global admin); null if no user has that name.
+     * Users created by MaxIOFS 1.12 have an ID that differs from their name.
+     */
+    public static function userId(string $username): ?string
+    {
+        foreach (self::adminClient()->request('GET', '/users') as $u) {
+            if (is_array($u) && ($u['username'] ?? null) === $username) {
+                return (string) $u['id'];
+            }
+        }
+        return null;
+    }
+
     /** HostBill client id used by every LAB service (tenant "hbtest-<client id>-<sid>"). */
     public const CLIENT_ID = '9001';
 

@@ -65,7 +65,7 @@ final class ServiceManagerV2Test extends TestCase
 
     private static function user(array $roles, string $tenant = 't1'): array
     {
-        return ['tenantId' => $tenant, 'roles' => $roles, 'status' => 'active'];
+        return ['id' => 'hb-1', 'username' => 'hb-1', 'tenantId' => $tenant, 'roles' => $roles, 'status' => 'active'];
     }
 
     /** @param array<string,mixed>|null $retention null = Object Lock disabled; [] = enabled without default retention */
@@ -152,15 +152,15 @@ final class ServiceManagerV2Test extends TestCase
             ->queue(200, self::ok([]))                                           // GET /buckets: free name
             ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])                 // GET /users/hb-1
+        $this->adminT->queue(200, self::ok([]))                                  // GET /tenants/t1/users: absent
+            ->queue(200, self::ok([]))                                           // GET /users: name free
             ->queue(201, self::ok())                                             // POST /users
             ->queue(200, self::ok([]))                                           // GET /buckets
             ->queue(201, self::ok())                                             // POST /buckets
             // sync
             ->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user($roles)))
-            ->queue(200, self::ok([self::bucket($name, $retention)]));
+            ->queue(200, self::ok([self::bucket($name, $retention)]));         // the created user is known: not read again
         $r = $this->m->provision('1', $s, $name, self::PASSWORD);
         self::assertSame(0, $this->adminT->remaining());
         return $r;
@@ -174,8 +174,8 @@ final class ServiceManagerV2Test extends TestCase
         self::assertSame([
             'GET /tenants', 'GET /buckets', 'POST /tenants',
             'POST /iam/roles', 'POST /iam/roles', 'POST /iam/roles',
-            'GET /users/hb-1', 'POST /users', 'GET /buckets', 'POST /buckets',
-            'GET /tenants', 'GET /tenants/t1', 'GET /users/hb-1', 'GET /buckets',
+            'GET /tenants/t1/users', 'GET /users', 'POST /users', 'GET /buckets', 'POST /buckets',
+            'GET /tenants', 'GET /tenants/t1', 'GET /buckets',
         ], $this->calls());
         $tenant = $this->find('POST', '/tenants')[0]['body'];
         self::assertSame('hb-1201-1', $tenant['displayName']);
@@ -208,11 +208,10 @@ final class ServiceManagerV2Test extends TestCase
         $this->adminT->queue(200, self::ok([]))
             ->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())
             ->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-console'])))
             ->queue(200, self::ok([]));
         $r = $this->m->provision('1', $s, null, self::PASSWORD);
         self::assertNull($r['bucket']);
@@ -229,11 +228,11 @@ final class ServiceManagerV2Test extends TestCase
             ->queue(200, self::ok($this->tenantRow($s, 1)))                      // quota safeguard
             ->queue(200, self::ok([$b]));                                        // name: replay in our tenant
         $this->queueRoles();
-        $this->adminT->queue(200, self::ok(self::user(['hb-console'])))              // user already there
+        $this->adminT->queue(200, self::ok([self::user(['hb-console'])]))              // user already there
             ->queue(200, self::ok([$b]))                                         // bucket already there
             ->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-console'])))
+            ->queue(200, self::ok([self::user(['hb-console'])]))
             ->queue(200, self::ok([$b]));
         $r = $this->m->provision('1', $s, '12-sauvegardes', self::PASSWORD);
         self::assertFalse($r['created']);
@@ -286,7 +285,7 @@ final class ServiceManagerV2Test extends TestCase
     {
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, $usedBuckets)]))
             ->queue(200, self::ok($this->tenantRow($s, $usedBuckets)))
-            ->queue(200, self::ok(self::user($userRoles)));
+            ->queue(200, self::ok([self::user($userRoles)]));
         $this->queueRoles();
     }
 
@@ -338,7 +337,7 @@ final class ServiceManagerV2Test extends TestCase
         $row = ['description' => 'ancienne'] + $this->tenantRow($s, 1);
         $this->adminT->queue(200, self::ok([$row]))
             ->queue(200, self::ok($row))
-            ->queue(200, self::ok(self::user(['hb-console'])))
+            ->queue(200, self::ok([self::user(['hb-console'])]))
             ->queue(200, self::ok());                                            // PUT /tenants/t1
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]));
@@ -357,7 +356,7 @@ final class ServiceManagerV2Test extends TestCase
         $row = ['display_name' => 'Example Corp'] + $this->tenantRow($s, 1);
         $this->adminT->queue(200, self::ok([$row]))
             ->queue(200, self::ok($row))
-            ->queue(200, self::ok(self::user(['hb-console'])))
+            ->queue(200, self::ok([self::user(['hb-console'])]))
             ->queue(200, self::ok());                                            // PUT /tenants/t1
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]));
@@ -373,11 +372,11 @@ final class ServiceManagerV2Test extends TestCase
         $this->adminT->queue(200, self::ok([]))
             ->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())
             ->queue(200, self::ok([['description' => 'Client 1201 / 1'] + $this->tenantRow($s)]))
             ->queue(200, self::ok(['description' => 'Client 1201 / 1'] + $this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-console'])))
+            ->queue(200, self::ok([self::user(['hb-console'])]))
             ->queue(200, self::ok([]));
         $m->provision('1', $s, null, self::PASSWORD);
         self::assertSame('Client 1201 / 1', $this->find('POST', '/tenants')[0]['body']['description']);
@@ -467,8 +466,8 @@ final class ServiceManagerV2Test extends TestCase
             $this->userRow('x9', 'active', 'autre')]))
             ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
         self::assertSame(['u1', 'u2'], $this->m->suspend('1'));
-        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /users/u1', 'PUT /users/u2', 'PUT /tenants/t1'], $this->calls());
-        self::assertSame(['status' => 'inactive'], $this->find('PUT', '/users/u1')[0]['body']);
+        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /users/id-u1', 'PUT /users/id-u2', 'PUT /tenants/t1'], $this->calls());
+        self::assertSame(['status' => 'inactive'], $this->find('PUT', '/users/id-u1')[0]['body']);
         self::assertSame(['status' => 'inactive'], $this->find('PUT', '/tenants/t1')[0]['body']);
         self::assertSame([], $this->find('PUT', '/users/u3'));
         self::assertSame([], $this->find('PUT', '/users/x9'));
@@ -498,18 +497,18 @@ final class ServiceManagerV2Test extends TestCase
         $this->adminT->queue(200, self::ok([$this->userRow('u1', 'inactive'), $this->userRow('u2', 'inactive')]))
             ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
         $this->m->unsuspend('1', ['u1', 'ghost', 'u2']);
-        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /tenants/t1', 'PUT /users/u1', 'PUT /users/u2'], $this->calls());
+        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /tenants/t1', 'PUT /users/id-u1', 'PUT /users/id-u2'], $this->calls());
         self::assertSame(['status' => 'active'], $this->find('PUT', '/tenants/t1')[0]['body']);
-        self::assertSame(['status' => 'active'], $this->find('PUT', '/users/u2')[0]['body']);
+        self::assertSame(['status' => 'active'], $this->find('PUT', '/users/id-u2')[0]['body']);
         self::assertContains(['user.unsuspend_skipped', ['user' => 'ghost']], $this->logs);
     }
 
     public function testUnsuspendWithEmptyListReactivatesVerifiedClientUserOnly(): void
     {
         $this->queueTenant();
-        $this->adminT->queue(200, self::ok(self::user(['hb-console'])))->queue(200, self::ok())->queue(200, self::ok());
+        $this->adminT->queue(200, self::ok([self::user(['hb-console'])]))->queue(200, self::ok())->queue(200, self::ok());
         $this->m->unsuspend('1', []);
-        self::assertSame(['GET /tenants', 'GET /users/hb-1', 'PUT /tenants/t1', 'PUT /users/hb-1'], $this->calls());
+        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /tenants/t1', 'PUT /users/hb-1'], $this->calls());
     }
 
     public function testTerminateOfMissingTenantWritesNothing(): void
@@ -635,9 +634,9 @@ final class ServiceManagerV2Test extends TestCase
     public function testChangePasswordPutsNewPasswordForVerifiedClientUserWithoutLoggingIt(): void
     {
         $this->queueTenant();
-        $this->adminT->queue(200, self::ok(self::user(['hb-console'])))->queue(200, self::ok());
+        $this->adminT->queue(200, self::ok([self::user(['hb-console'])]))->queue(200, self::ok());
         $this->m->changePassword('1', self::PASSWORD);
-        self::assertSame(['GET /tenants', 'GET /users/hb-1', 'PUT /users/hb-1/password'], $this->calls());
+        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /users/hb-1/password'], $this->calls());
         self::assertSame(['newPassword' => self::PASSWORD], $this->find('PUT', '/users/hb-1/password')[0]['body']);
         self::assertStringNotContainsString(self::PASSWORD, json_encode($this->logs));
     }
@@ -651,7 +650,7 @@ final class ServiceManagerV2Test extends TestCase
             $s = $this->state('0');
             $row = ['status' => $tenantStatus] + $this->tenantRow($s);
             $this->adminT->queue(200, self::ok([$row]))->queue(200, self::ok($row))
-                ->queue(404, ['error' => 'User not found']);
+                ->queue(200, self::ok([]))->queue(200, self::ok([]));
             $this->queueRoles();
             $this->adminT->queue(201, self::ok())->queue(200, self::ok([]));
             $alerts = $this->m->sync('1', $s, self::PASSWORD);
@@ -669,7 +668,7 @@ final class ServiceManagerV2Test extends TestCase
         $s = $this->state('0');
         $row = ['status' => 'inactive'] + $this->tenantRow($s);
         $this->adminT->queue(200, self::ok([$row]))->queue(200, self::ok($row))
-            ->queue(404, ['error' => 'User not found']);
+            ->queue(200, self::ok([]))->queue(200, self::ok([]));
         $this->queueRoles();
         $this->adminT->queue(201, self::ok())->queue(200, self::ok([]));
         $alerts = $this->m->sync('1', $s);
@@ -700,7 +699,8 @@ final class ServiceManagerV2Test extends TestCase
     public function testChangePasswordRefusesUserOfAnotherTenant(): void
     {
         $this->queueTenant();
-        $this->adminT->queue(200, self::ok(self::user(['hb-console'], 'autre')));
+        $this->adminT->queue(200, self::ok([]))
+            ->queue(200, self::ok([self::user(['hb-console'], 'autre')]));
         try {
             $this->m->changePassword('1', self::PASSWORD);
             self::fail('exception expected');

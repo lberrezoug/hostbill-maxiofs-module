@@ -9,6 +9,10 @@ final class ServiceManager
     private array $clientUsers = [];
     /** @var array<string,true> services whose customer user is verified in the service tenant */
     private array $verifiedUsers = [];
+    /** @var array<string,string> MaxIOFS user ID of the customer user, by service */
+    private array $userIds = [];
+    /** @var array<string,array<string,array<string,mixed>>> users just created, by tenant then username, until their next read */
+    private array $createdUsers = [];
 
     private bool $rolesEnsured = false;
 
@@ -311,7 +315,7 @@ final class ServiceManager
         foreach ($this->tenantUsers($tid) as $u) {
             if (strtolower((string) ($u['status'] ?? '')) === 'active') {
                 try {
-                    $this->admin->request('PUT', '/users/' . rawurlencode($u['username']), ['status' => 'inactive']);
+                    $this->admin->request('PUT', '/users/' . rawurlencode(self::userId($u)), ['status' => 'inactive']);
                 } catch (MaxiofsError $e) {
                     // Suspension interrupted: the tenant stays active, the already disabled users are recorded.
                     $this->log->log('service.suspend_partial', ['service' => $sid, 'users' => $done]);
@@ -343,21 +347,25 @@ final class ServiceManager
     {
         $tid = $this->tenantId($sid);
         if ($users === []) {
-            $names = [$this->tenantClientUser($sid, $tid)];   // before any write
+            $ids = [$this->tenantClientUser($sid, $tid) => $this->userIds[$sid]];   // before any write
         } else {
-            $present = array_column($this->tenantUsers($tid), 'username');
-            $names = [];
+            $present = [];
+            foreach ($this->tenantUsers($tid) as $u) {
+                $present[$u['username']] = self::userId($u);
+            }
+            $ids = [];
             foreach (array_values(array_unique($users)) as $name) {
-                if (in_array($name, $present, true)) {
-                    $names[] = $name;
+                if (isset($present[$name])) {
+                    $ids[$name] = $present[$name];
                 } else {
                     $this->log->log('user.unsuspend_skipped', ['user' => $name]);
                 }
             }
         }
+        $names = array_keys($ids);
         $this->admin->request('PUT', '/tenants/' . rawurlencode($tid), ['status' => 'active']);
-        foreach ($names as $name) {
-            $this->admin->request('PUT', '/users/' . rawurlencode($name), ['status' => 'active']);
+        foreach ($ids as $id) {
+            $this->admin->request('PUT', '/users/' . rawurlencode((string) $id), ['status' => 'active']);
         }
         $this->log->log('service.unsuspended', ['service' => $sid, 'users' => $names]);
     }
@@ -447,7 +455,7 @@ final class ServiceManager
         }
         $this->locked($sid, function () use ($sid, $password): void {
             $user = $this->tenantClientUser($sid);
-            $this->admin->request('PUT', '/users/' . rawurlencode($user) . '/password', ['newPassword' => $password]);
+            $this->admin->request('PUT', '/users/' . rawurlencode($this->userIds[$sid]) . '/password', ['newPassword' => $password]);
             $this->log->log('user.password_changed', ['service' => $sid, 'user' => $user]);
         });
     }
@@ -495,7 +503,7 @@ final class ServiceManager
     /** @return list<array<string,mixed>> items {id, userId, status, createdAt}: `id` is the key identifier */
     public function listKeys(string $sid, ?string $tid = null): array
     {
-        return array_values($this->admin->request('GET', '/users/' . rawurlencode($this->tenantClientUser($sid, $tid)) . '/access-keys'));
+        return array_values($this->admin->request('GET', '/users/' . rawurlencode($this->tenantClientUserId($sid, $tid)) . '/access-keys'));
     }
 
     /** Read-only: whether the given access key still exists for the service customer. Writes nothing. */
@@ -553,8 +561,7 @@ final class ServiceManager
      */
     private function createKeyUnlocked(string $sid): array
     {
-        $user = $this->tenantClientUser($sid);
-        $k = $this->admin->request('POST', '/users/' . rawurlencode($user) . '/access-keys');
+        $k = $this->admin->request('POST', '/users/' . rawurlencode($this->tenantClientUserId($sid)) . '/access-keys');
         $access = is_scalar($k['accessKey'] ?? null) ? (string) $k['accessKey'] : '';
         $secret = is_scalar($k['secretKey'] ?? null) ? (string) $k['secretKey'] : '';
         if ($access === '' || $secret === '') {
@@ -586,7 +593,7 @@ final class ServiceManager
     /** @param list<mixed> $keys keys already listed for the service customer */
     private function deleteKeysUnlocked(string $sid, array $keys): int
     {
-        $user = rawurlencode($this->tenantClientUser($sid));
+        $user = rawurlencode($this->tenantClientUserId($sid));
         $n = 0;
         foreach (self::keyIds($keys) as $id) {
             $this->admin->requestRaw('DELETE', '/users/' . $user . '/access-keys/' . rawurlencode($id));
@@ -626,16 +633,10 @@ final class ServiceManager
             $tid = $t === null ? null : (string) $t['id'];
         }
         if ($tid !== null) {
-            try {
-                $u = $this->admin->request('GET', '/users/' . rawurlencode($legacy));
-                if (($u['tenantId'] ?? $u['tenant_id'] ?? null) === $tid) {
-                    $this->verifiedUsers[$sid] = true;
-                    return $this->clientUsers[$sid] = $legacy;
-                }
-            } catch (MaxiofsError $e) {
-                if ($e->type !== MaxiofsError::NOT_FOUND) {
-                    throw $e;
-                }
+            $u = $this->findTenantUser($tid, $legacy);
+            if ($u !== null) {
+                $this->verified($sid, $u);
+                return $this->clientUsers[$sid] = $legacy;
             }
         }
         return $this->clientUsers[$sid] = $wanted;
@@ -653,13 +654,67 @@ final class ServiceManager
         $tid ??= $this->tenantId($sid);
         $user = $this->clientUser($sid, $tid);
         if (!isset($this->verifiedUsers[$sid])) {
-            $u = $this->admin->request('GET', '/users/' . rawurlencode($user));
-            if (($u['tenantId'] ?? $u['tenant_id'] ?? null) !== $tid) {
-                throw new MaxiofsError(MaxiofsError::CONFLICT, "Customer user $user belongs to another tenant");
+            $u = $this->findTenantUser($tid, $user);
+            if ($u === null) {
+                $this->assertUsernameFree($user, $tid);
+                throw new MaxiofsError(MaxiofsError::NOT_FOUND, "Customer user $user not found in the service tenant");
             }
-            $this->verifiedUsers[$sid] = true;
+            $this->verified($sid, $u);
         }
         return $user;
+    }
+
+    /** MaxIOFS ID of the service customer user, verified in the service tenant. */
+    private function tenantClientUserId(string $sid, ?string $tid = null): string
+    {
+        $this->tenantClientUser($sid, $tid);
+        return $this->userIds[$sid];
+    }
+
+    /** @param array<string,mixed> $u row of the customer user, read in the service tenant */
+    private function verified(string $sid, array $u): void
+    {
+        $this->verifiedUsers[$sid] = true;
+        $this->userIds[$sid] = self::userId($u);
+    }
+
+    /**
+     * User of the tenant named $username (GET /tenants/{t}/users), or the user just created there; null if absent.
+     * Users are addressed by ID: MaxIOFS gives new users an ID that differs from their name.
+     * @return array<string,mixed>|null
+     */
+    private function findTenantUser(string $tid, string $username): ?array
+    {
+        if (isset($this->createdUsers[$tid][$username])) {
+            // Only the read that follows the creation uses it: a cluster node may not list the user yet.
+            $u = $this->createdUsers[$tid][$username];
+            unset($this->createdUsers[$tid][$username]);
+            return $u;
+        }
+        foreach ($this->tenantUsers($tid) as $u) {
+            if ($u['username'] === $username) {
+                return $u;
+            }
+        }
+        return null;
+    }
+
+    /** ID of a user row; MaxIOFS versions whose rows lack it used the username as ID. @param array<string,mixed> $u */
+    private static function userId(array $u): string
+    {
+        $id = is_scalar($u['id'] ?? null) ? (string) $u['id'] : '';
+        return $id !== '' ? $id : (string) $u['username'];
+    }
+
+    /** Refuses (CONFLICT) a username held by a user of another tenant: usernames are unique across MaxIOFS. */
+    private function assertUsernameFree(string $username, string $tid): void
+    {
+        foreach ($this->admin->request('GET', '/users') as $u) {
+            if (is_array($u) && ($u['username'] ?? null) === $username
+                && (string) ($u['tenantId'] ?? $u['tenant_id'] ?? '') !== $tid) {
+                throw new MaxiofsError(MaxiofsError::CONFLICT, "Customer user $username belongs to another tenant");
+            }
+        }
     }
 
     private function tenantId(string $sid): string
@@ -773,10 +828,11 @@ final class ServiceManager
         for ($attempt = 0; $attempt < 2; $attempt++) {
             $u = $attempt === 0 && $known !== null ? $known : $this->readClientUser($user, $tid, $credentialsProfile);
             if ($u !== false) {
+                $this->verified($sid, $u);
                 $have = array_values(array_filter((array) ($u['roles'] ?? []), 'is_string'));
                 sort($have);
                 if ($have !== $roles) {
-                    $this->admin->request('PUT', '/users/' . rawurlencode($user), ['roles' => $roles]);
+                    $this->admin->request('PUT', '/users/' . rawurlencode(self::userId($u)), ['roles' => $roles]);
                     $this->log->log('user.repaired', ['user' => $user, 'roles' => $roles]);
                     return 'repaired';
                 }
@@ -786,7 +842,9 @@ final class ServiceManager
                 throw new MaxiofsError(MaxiofsError::NOT_FOUND, "Customer user $user not found after its creation");
             }
             $pw = $password !== null && $password !== '' ? $password : Names::consolePassword();
-            if ($this->createClientUser($user, $sid, $tid, $roles, $pw, $active, $credentialsProfile)) {
+            $created = $this->createClientUser($user, $sid, $tid, $roles, $pw, $active, $credentialsProfile);
+            if ($created !== null) {
+                $this->verified($sid, $created);
                 return 'created';
             }
             // Created in the meantime: re-read and repair if needed (2nd round).
@@ -795,23 +853,17 @@ final class ServiceManager
     }
 
     /**
-     * Customer user read by GET /users/{u}; false if absent (404). Refuses, before any write, a user of another tenant
+     * Customer user read in the service tenant; false if absent. Refuses, before any write, a username held in another tenant
      * (CONFLICT) and a console/credentials profile change (InvalidArgumentException): a credentials role
      * on a console service, or the console role on a key service. A profile change is a new service.
      * @return array<string,mixed>|false
      */
     private function readClientUser(string $user, string $tid, bool $credentialsProfile): array|false
     {
-        try {
-            $u = $this->admin->request('GET', '/users/' . rawurlencode($user));
-        } catch (MaxiofsError $e) {
-            if ($e->type === MaxiofsError::NOT_FOUND) {
-                return false;
-            }
-            throw $e;
-        }
-        if (($u['tenantId'] ?? $u['tenant_id'] ?? null) !== $tid) {
-            throw new MaxiofsError(MaxiofsError::CONFLICT, "Customer user $user belongs to another tenant");
+        $u = $this->findTenantUser($tid, $user);
+        if ($u === null) {
+            $this->assertUsernameFree($user, $tid);
+            return false;
         }
         $have = array_values(array_filter((array) ($u['roles'] ?? []), 'is_string'));
         // A console role on a credentials service, or a credentials role on a console service, is a profile change,
@@ -829,7 +881,7 @@ final class ServiceManager
     }
 
     /**
-     * Creates the customer user; false if the name already exists (409). E-mail: that of the HostBill customer, then
+     * Creates the customer user and returns its row; null if the name already exists (409). E-mail: that of the HostBill customer, then
      * "<local>+<sid>@<domain>" if it already belongs to another user (only if that address is usable, see
      * Names::plusAddress); "<user>@client.invalid" without a valid address. Credentials profile: always
      * "<local>+<sid>@<domain>" (one service = one tenant = one user), "<user>@client.invalid" without a usable address,
@@ -837,7 +889,7 @@ final class ServiceManager
      * error rethrown here has the addresses replaced by "<e-mail>".
      */
     private function createClientUser(string $user, string $sid, string $tid, array $roles,
-        #[\SensitiveParameter] string $password, bool $active = true, bool $credentialsProfile = false): bool
+        #[\SensitiveParameter] string $password, bool $active = true, bool $credentialsProfile = false): ?array
     {
         // Attempts as [address, log label]; the label never carries the address.
         $plus = Names::plusAddress($this->profile->email, $sid);
@@ -854,17 +906,17 @@ final class ServiceManager
         }
         foreach ($emails as $i => [$email, $label]) {
             try {
-                $this->admin->request('POST', '/users', ['username' => $user,
+                $row = $this->admin->request('POST', '/users', ['username' => $user,
                     'password' => $password, 'email' => $email,
                     'roles' => $roles, 'status' => $active ? 'active' : 'inactive', 'tenantId' => $tid]);
                 $this->log->log('user.created', ['user' => $user, 'tenant' => $tid, 'email' => $label]);
-                return true;
+                return $this->createdUsers[$tid][$user] = self::createdRow($row, $user, $tid, $roles, $active);
             } catch (MaxiofsError $e) {
                 if ($e->type !== MaxiofsError::CONFLICT) {
                     throw $this->withoutAddresses($e, $plus);
                 }
                 if (!self::isEmailInUse($e)) {
-                    return false;
+                    return null;
                 }
                 $this->log->log('user.email_in_use', ['user' => $user, 'attempt' => $i + 1, 'email' => $label]);
             }
@@ -879,6 +931,21 @@ final class ServiceManager
         }
         throw new MaxiofsError(MaxiofsError::CONFLICT, "The customer e-mail address is already used by another MaxIOFS user"
             . ($plus !== null ? " (also with +$sid)" : '') . ": customer user $user not created");
+    }
+
+    /**
+     * Row of a user just created: the POST answer when it carries the user's ID. Otherwise the username is the ID, as
+     * in MaxIOFS versions that gave users their name as ID.
+     * @param array<string,mixed> $row
+     * @param list<string> $roles
+     * @return array<string,mixed>
+     */
+    private static function createdRow(array $row, string $user, string $tid, array $roles, bool $active): array
+    {
+        if (($row['username'] ?? null) === $user && is_scalar($row['id'] ?? null) && (string) $row['id'] !== '') {
+            return $row;
+        }
+        return ['id' => $user, 'username' => $user, 'tenantId' => $tid, 'roles' => $roles, 'status' => $active ? 'active' : 'inactive'];
     }
 
     /**

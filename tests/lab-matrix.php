@@ -144,7 +144,7 @@ try {
             $pw = Names::consolePassword();
             $r = $m->provision($sid, $s, $b, $pw);
             $client = LabEnv::console($r['user'], $pw);
-            $k = $client->request('POST', '/users/' . rawurlencode($r['user']) . '/access-keys');
+            $k = $client->request('POST', '/users/' . rawurlencode((string) LabEnv::userId($r['user'])) . '/access-keys');
             $ak = (string) ($k['accessKey'] ?? '');
             $sk = (string) ($k['secretKey'] ?? '');
             note($ak !== '' && $sk !== '', "$combo  S3 key created by the customer in the console");
@@ -239,7 +239,7 @@ try {
                         'email' => "$u2@lab.invalid", 'roles' => [$role]]);
                     note(false, "$combo  customer creates a user with role $role: accepted");
                     try {
-                        $admin->request('DELETE', '/users/' . rawurlencode($u2));
+                        $admin->request('DELETE', '/users/' . rawurlencode((string) LabEnv::userId($u2)));
                     } catch (\Throwable) {
                     }
                 } catch (MaxiofsError $e) {
@@ -383,7 +383,7 @@ try {
                     note($good, sprintf('%s  console %s: HTTP %d (expected %s%s)', $combo, $what, $res[0], $ok ? '2xx' : '403',
                         !$ok && $text !== '' ? ' + refusal text' : ''));
                 };
-                $enc = rawurlencode($r['user']);
+                $enc = rawurlencode((string) LabEnv::userId($r['user']));
                 $list = $con('GET', '/buckets');
                 $names = array_column((array) (json_decode($list[1], true)['data'] ?? []), 'name');
                 $cc('list buckets', true, $list);

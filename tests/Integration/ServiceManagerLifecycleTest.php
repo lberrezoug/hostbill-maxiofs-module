@@ -46,7 +46,7 @@ final class ServiceManagerLifecycleTest extends TestCase
             $me = $client->request('GET', '/auth/me');
             self::assertSame($user, $me['username']);
             self::assertSame([Roles::name($c, Roles::CONSOLE)], $me['roles']);
-            $k = $client->request('POST', '/users/' . rawurlencode($user) . '/access-keys');
+            $k = $client->request('POST', '/users/' . rawurlencode((string) LabEnv::userId($user)) . '/access-keys');
             $ak = (string) ($k['accessKey'] ?? $k['access_key'] ?? $k['id'] ?? '');
             $sk = (string) ($k['secretKey'] ?? $k['secret_key'] ?? '');
             self::assertNotSame('', $ak);
@@ -59,7 +59,7 @@ final class ServiceManagerLifecycleTest extends TestCase
             // ChangePackage: options added, the single console role is kept.
             $m->sync($sid, DesiredState::fromOptions(['storage' => '1', 'buckets' => '3', 'keys' => '2',
                 'objectlock' => 'GOVERNANCE:1'], $c));
-            $roles = $admin->request('GET', '/users/' . rawurlencode($user))['roles'];
+            $roles = $admin->request('GET', '/users/' . rawurlencode((string) LabEnv::userId($user)))['roles'];
             sort($roles);
             self::assertSame(['hbtest-console'], $roles);
 
@@ -105,12 +105,7 @@ final class ServiceManagerLifecycleTest extends TestCase
         $all = $admin->request('GET', '/buckets');
         self::assertNotContains($bucket, array_column(array_filter($all['buckets'] ?? $all, 'is_array'), 'name'));
         foreach ([$user, $second] as $u) {
-            try {
-                $admin->request('GET', '/users/' . rawurlencode((string) $u));
-                self::fail("user $u still present after termination");
-            } catch (MaxiofsError $e) {
-                self::assertSame(MaxiofsError::NOT_FOUND, $e->type);
-            }
+            self::assertNull(LabEnv::userId((string) $u), "user $u still present after termination");
         }
     }
 }

@@ -407,7 +407,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $t = $this->okLogin()
             ->queue(200, self::ok([$this->tenant42()]))
-            ->queue(200, self::ok(['tenantId' => 't1']))
+            ->queue(200, self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1']]))
             ->queue(200, self::ok([['id' => 'AK1', 'status' => 'active'], ['id' => 'AK2', 'status' => 'active']]))
             ->queue(204, '')->queue(204, '');
         $m->useTransport($t);
@@ -426,7 +426,7 @@ final class HostbillAdapterTest extends TestCase
             'max_access_keys' => 1, 'current_storage_bytes' => 0, 'current_buckets' => 0, 'current_access_keys' => 0];
         $t = $this->okLogin()
             ->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))
-            ->queue(404, ['error' => 'nf'])   // customer user read before any write
+            ->queue(200, self::ok([]))->queue(200, self::ok([]))   // customer user read before any write
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())   // 3 roles
             ->queue(201, self::ok())                   // customer user recreated
@@ -496,7 +496,7 @@ final class HostbillAdapterTest extends TestCase
         $tenant = ['id' => 't1', 'name' => 'hb-7-42', 'description' => 'HostBill service 42', 'status' => 'active', 'max_storage_bytes' => 0, 'max_bandwidth_bytes_per_sec' => 0, 'max_buckets' => 1,
             'max_access_keys' => 1, 'current_storage_bytes' => 0, 'current_buckets' => 1, 'current_access_keys' => 0];
         $bucket = ['name' => '7-docs', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => false]];
-        $user = self::ok(['tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']);
+        $user = self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']]);
         $t = $this->okLogin()
             ->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))->queue(200, self::ok([$bucket]))
             ->queue(200, self::ok())->queue(200, self::ok())
@@ -504,13 +504,15 @@ final class HostbillAdapterTest extends TestCase
         if ($userExists) {
             $t->queue(200, $user);                                                     // replay: user already there
         } else {
-            $t->queue(404, ['error' => 'User not found'])->queue(201, self::ok());     // customer user created
+            $t->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok());     // customer user created
         }
         $t->queue(200, self::ok([$bucket]))
-            // sync
-            ->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))
-            ->queue(200, $user)->queue(200, self::ok([$bucket]));
-        return $t;
+            // sync: a user created by this Create is not read again
+            ->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant));
+        if ($userExists) {
+            $t->queue(200, $user);
+        }
+        return $t->queue(200, self::ok([$bucket]));
     }
 
     public function testCreateGeneratesConsolePasswordStoresItAndNeverShowsIt(): void
@@ -556,8 +558,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_details = ['id' => '42', 'client_id' => '7'];
         $m->account_config = ['maxiofs_bucket_name' => ['value' => 'docs', 'type' => 'input']];
         $m->setDetail('option2', 'Hb-deja-choisi-a9!');
-        $t = $this->createQueue(true)
-            ->queue(200, self::ok([$this->tenant42('7')]))->queue(200, self::ok(['tenantId' => 't1']))->queue(200, self::ok());
+        $t = $this->createQueue(true)->queue(200, self::ok());                       // PUT password: the user is already verified
         $m->useTransport($t);
         self::assertTrue($m->Create());
         self::assertSame(0, $t->remaining());
@@ -576,9 +577,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_details = ['id' => '42', 'client_id' => '7'];
         $m->account_config = ['maxiofs_bucket_name' => ['value' => 'docs', 'type' => 'input']];
         $t = $this->createQueue(true)
-            ->queue(200, self::ok([$this->tenant42('7')]))                                // changePassword: tenant
-            ->queue(200, self::ok(['tenantId' => 't1']))                               // user verified
-            ->queue(200, self::ok());                                                  // PUT password
+            ->queue(200, self::ok());                                                  // PUT password: the user is already verified
         $m->useTransport($t);
         self::assertTrue($m->Create());
         self::assertSame(0, $t->remaining());
@@ -602,7 +601,7 @@ final class HostbillAdapterTest extends TestCase
         $t = $this->okLogin()->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())                           // 3 roles
-            ->queue(404, ['error' => 'User not found'])
+            ->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(400, ['error' => 'password Hb-echo-1234567-a9! refused']);
         $m->useTransport($t);
         self::assertFalse($m->Create());
@@ -658,7 +657,7 @@ final class HostbillAdapterTest extends TestCase
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $m->setDetail('option2', 'Hb-former-a9!');
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok(['tenantId' => 't1']))
+        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1']]))
             ->queue(200, self::ok());
         $m->useTransport($t);
         self::assertTrue($m->ChangePassword('NewPassword-123'));
@@ -676,7 +675,7 @@ final class HostbillAdapterTest extends TestCase
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $m->setDetail('option2', 'Hb-former-a9!');
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok(['tenantId' => 't1']))
+        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1']]))
             ->queue(400, ['error' => 'NewPassword-123 trop faible']);
         $m->useTransport($t);
         self::assertFalse($m->ChangePassword('NewPassword-123'));
@@ -899,7 +898,7 @@ final class HostbillAdapterTest extends TestCase
         $tenant = ['id' => 't1', 'name' => 'hb-' . $clientId . '-42', 'display_name' => 'hb-' . $clientId . '-42', 'description' => 'HostBill service 42', 'status' => 'active', 'max_storage_bytes' => 0, 'max_bandwidth_bytes_per_sec' => 0,
             'max_buckets' => 1, 'max_access_keys' => 1, 'current_storage_bytes' => 0, 'current_buckets' => 0, 'current_access_keys' => 0];
         return $this->okLogin()->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))
-            ->queue(404, ['error' => 'User not found'])   // customer user read before any write
+            ->queue(200, self::ok([]))->queue(200, self::ok([]))   // customer user read before any write
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())   // 3 roles
             ->queue(201, self::ok())
@@ -929,9 +928,9 @@ final class HostbillAdapterTest extends TestCase
         $t = $this->okLogin()->queue(200, self::ok([]))->queue(201, self::ok($tenant))                              // tenant search, POST /tenants
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())       // 3 roles
-            ->queue(404, ['error' => 'User not found'])->queue(201, self::ok())                                     // customer user
+            ->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok())                                     // customer user
             ->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))                                        // sync
-            ->queue(200, self::ok(['tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']))->queue(200, self::ok([]));
+            ->queue(200, self::ok([]));
         $m->useTransport($t);
         self::assertTrue($m->Create());
         self::assertSame(0, $t->remaining());
@@ -947,10 +946,9 @@ final class HostbillAdapterTest extends TestCase
         for ($i = 0; $i < 3; $i++) {
             $t->queue(200, self::ok());
         }
-        $t->queue(404, ['error' => 'User not found'])->queue(201, self::ok())
+        $t->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok())
             ->queue(200, self::ok([self::keyTenant(0)]))->queue(200, self::ok(self::keyTenant(0)))
-            ->queue(200, self::keyUser())->queue(200, self::ok([]))                       // sync: no bucket, alert only
-            ->queue(200, self::ok([self::keyTenant(0)]))->queue(200, self::keyUser())     // ensureKey: user check
+            ->queue(200, self::ok([]))                                                    // sync: no bucket, alert only
             ->queue(200, self::ok(['accessKeys' => []]))->queue(201, self::ok(['accessKey' => 'AK1', 'secretKey' => 'SK1']));
         $m->useTransport($t);
         self::assertTrue($m->Create());
@@ -1087,8 +1085,9 @@ final class HostbillAdapterTest extends TestCase
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201', 'username' => 'jdoe'];
         $m->setDetail('option1', 'client7');
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(404, ['error' => 'User not found'])
-            ->queue(200, self::ok(['tenantId' => 't1']))->queue(200, self::ok())->queue(200, self::ok());
+        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
+            ->queue(200, self::ok([['id' => 'client7', 'username' => 'client7', 'tenantId' => 't1']]))->queue(200, self::ok([['id' => 'client7', 'username' => 'client7', 'tenantId' => 't1']]))        // no hb-42, then client7 verified
+            ->queue(200, self::ok())->queue(200, self::ok());
         $m->useTransport($t);
         self::assertTrue($m->Unsuspend());
         self::assertStringEndsWith('/api/v1/users/client7', $t->requests[5]['url']);   // after PUT /tenants/t1
@@ -1099,12 +1098,13 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201', 'username' => 'jdoe'];
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(404, ['error' => 'User not found'])
-            ->queue(200, self::ok(['tenantId' => 't1']))->queue(200, self::ok())->queue(200, self::ok());
+        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
+            ->queue(200, self::ok([['id' => 'jdoe', 'username' => 'jdoe', 'tenantId' => 't1']]))->queue(200, self::ok([['id' => 'jdoe', 'username' => 'jdoe', 'tenantId' => 't1']]))        // no hb-42, then jdoe verified
+            ->queue(200, self::ok())->queue(200, self::ok());
         $m->useTransport($t);
         self::assertTrue($m->Unsuspend());
-        self::assertStringEndsWith('/api/v1/users/hb-42', $t->requests[2]['url'], 'former name looked up first');
-        self::assertStringEndsWith('/api/v1/users/jdoe', $t->requests[3]['url']);
+        self::assertStringEndsWith('/api/v1/tenants/t1/users', $t->requests[2]['url'], 'former name looked up first');
+        self::assertStringEndsWith('/api/v1/tenants/t1/users', $t->requests[3]['url']);
         self::assertStringEndsWith('/api/v1/users/jdoe', $t->requests[5]['url']);   // after PUT /tenants/t1
     }
 
@@ -1121,7 +1121,7 @@ final class HostbillAdapterTest extends TestCase
         $tenant = ['id' => 't1', 'name' => 'hb-1201-42', 'display_name' => 'hb-1201-42', 'description' => 'HostBill service 42', 'status' => 'active', 'max_storage_bytes' => 0, 'max_bandwidth_bytes_per_sec' => 0,
             'max_buckets' => 1, 'max_access_keys' => 1, 'current_storage_bytes' => 0, 'current_buckets' => 0, 'current_access_keys' => 0];
         $t = $this->okLogin()->queue(200, self::ok([$tenant]))->queue(200, self::ok($tenant))
-            ->queue(404, ['error' => 'User not found'])   // customer user read before any write
+            ->queue(200, self::ok([]))->queue(200, self::ok([]))   // customer user read before any write
             ->queue(200, self::ok())->queue(200, self::ok())
             ->queue(200, self::ok())   // 3 roles
             ->queue(201, self::ok())                   // customer user
@@ -1164,7 +1164,7 @@ final class HostbillAdapterTest extends TestCase
 
     private static function keyUser(string $role = 'hb-credentials-archive'): array
     {
-        return self::ok(['tenantId' => 't1', 'roles' => [$role], 'status' => 'active']);
+        return self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1', 'roles' => [$role], 'status' => 'active']]);
     }
 
     /** Create of a new key-profile service up to the key list (excluded): tenant, 3 roles, user, bucket 1201-archive, sync, user check. */
@@ -1174,11 +1174,10 @@ final class HostbillAdapterTest extends TestCase
         for ($i = 0; $i < 3; $i++) {
             $t->queue(200, self::ok());
         }
-        return $t->queue(404, ['error' => 'User not found'])->queue(201, self::ok())     // customer user created
+        return $t->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(201, self::ok())     // customer user created
             ->queue(200, self::ok([]))->queue(201, self::ok())                            // bucket 1201-archive created
             ->queue(200, self::ok([self::keyTenant()]))->queue(200, self::ok(self::keyTenant()))
-            ->queue(200, self::keyUser($role))->queue(200, self::ok([self::keyBucket()]))      // sync
-            ->queue(200, self::ok([self::keyTenant()]))->queue(200, self::keyUser($role));     // ensureKey: user check
+            ->queue(200, self::ok([self::keyBucket()]));                                  // sync; the user is known for ensureKey
     }
 
     /** Replay of Create on a key-profile service that has its tenant, user and bucket, up to the key list (excluded). */
@@ -1193,10 +1192,10 @@ final class HostbillAdapterTest extends TestCase
             ->queue(200, self::ok([self::keyTenant()]))->queue(200, self::ok(self::keyTenant()))
             ->queue(200, self::keyUser())->queue(200, self::ok([self::keyBucket()]));      // sync
         if ($console) {
-            // Existing user: the console password is aligned with option2; it also verifies the user for ensureKey.
-            return $t->queue(200, self::ok([self::keyTenant()]))->queue(200, self::keyUser())->queue(200, self::ok());
+            // Existing user, verified by the provisioning: the console password is aligned with option2.
+            return $t->queue(200, self::ok());
         }
-        return $t->queue(200, self::ok([self::keyTenant()]))->queue(200, self::keyUser());     // ensureKey: user check
+        return $t;
     }
 
     private static function createdKey(string $id = 'AK2'): array
@@ -1435,7 +1434,7 @@ final class HostbillAdapterTest extends TestCase
     public function testChangePasswordIsAcceptedOnKeyServiceWithRetention(): void
     {
         $m = $this->keyModule('COMPLIANCE:30');
-        $t = $this->okLogin()->queue(200, self::ok([self::keyTenant()]))->queue(200, self::ok(['tenantId' => 't1']))
+        $t = $this->okLogin()->queue(200, self::ok([self::keyTenant()]))->queue(200, self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1']]))
             ->queue(200, self::ok());
         $m->useTransport($t);
         self::assertTrue($m->ChangePassword('New-Password-123!'));
@@ -1531,8 +1530,7 @@ final class HostbillAdapterTest extends TestCase
         for ($i = 0; $i < 3; $i++) {
             $t->queue(200, self::ok());
         }
-        return $t->queue(200, self::ok([self::keyBucket()]))
-            ->queue(200, self::ok([self::keyTenant()]))->queue(200, self::keyUser());   // ensureKey: user check
+        return $t->queue(200, self::ok([self::keyBucket()]));   // the user verified by the sync needs no other read
     }
 
     public function testSyncKeyProfileMissingKeyAlertsAndWritesNothing(): void
@@ -1554,7 +1552,7 @@ final class HostbillAdapterTest extends TestCase
                 }
                 $m->useTransport($t);
                 $m->$action();
-                self::assertSame($stored === '' ? 2 : 0, $t->remaining(), $action);
+                self::assertSame(0, $t->remaining(), $action);
                 self::assertSame([], self::keyWrites($t), $action);
                 self::assertSame($stored, $m->detailValue('option5'), $action);
                 self::assertSame(self::SECRET, $m->detailValue('option7'), $action);
@@ -1583,7 +1581,7 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->keyModule();
         $t = $this->okLogin()->queue(200, self::ok([self::keyTenant()]))->queue(200, self::ok(self::keyTenant()))
-            ->queue(200, self::ok(['tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']));
+            ->queue(200, self::ok([['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']]));
         $m->useTransport($t);
         self::assertFalse($m->ChangePackage());
         self::assertSame(['Invalid configuration: Changing between the console and credentials profiles is not supported: a profile change is a new service'],

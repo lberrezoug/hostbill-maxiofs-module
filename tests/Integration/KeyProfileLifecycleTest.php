@@ -55,7 +55,7 @@ final class KeyProfileLifecycleTest extends TestCase
             self::assertSame("Labo Test - $suffix", $tenant['display_name'] ?? null);
             self::assertSame("HostBill service $sid", $tenant['description'] ?? null);
             self::assertSame([1, 1], [(int) ($tenant['max_buckets'] ?? 0), (int) ($tenant['max_access_keys'] ?? 0)]);
-            $u = $admin->request('GET', '/users/' . rawurlencode($r['user']));
+            $u = $admin->request('GET', '/users/' . rawurlencode((string) LabEnv::userId($r['user'])));
             self::assertSame("labo+$sid@lab.invalid", $u['email'] ?? null);
             $key = $m->ensureKey($sid, null, false);
             self::assertNotNull($key);

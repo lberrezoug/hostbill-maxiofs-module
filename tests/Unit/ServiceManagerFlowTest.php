@@ -44,7 +44,7 @@ final class ServiceManagerFlowTest extends TestCase
 
     private function userRow(array $roles, string $status = 'active'): array
     {
-        return ['tenantId' => 't1', 'roles' => $roles, 'status' => $status];
+        return ['id' => 'hb-1', 'username' => 'hb-1', 'tenantId' => 't1', 'roles' => $roles, 'status' => $status];
     }
 
     private function methods(): array
@@ -78,14 +78,15 @@ final class ServiceManagerFlowTest extends TestCase
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, $this->ok([$this->tenantRow($s)]))
             ->queue(200, $this->ok($this->tenantRow($s)))
-            ->queue(404, ['error' => 'not found']);                                  // GET customer user, before any write
+            ->queue(200, $this->ok([]))                                              // GET /tenants/t1/users, before any write
+            ->queue(200, $this->ok([]));                                             // GET /users: name free
         $this->queueRoles();
         $this->adminT->queue(201, $this->ok())                                       // POST customer user
             ->queue(200, $this->ok([['name' => 'b1', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => false]]]));
         $alerts = $this->m->sync('1', $s);
         self::assertCount(1, $alerts);
         self::assertStringContainsString('Customer user hb-1 missing', $alerts[0]);
-        $post = $this->adminT->requests[7];   // login, 2 tenant reads, GET user, 3 roles, then POST
+        $post = $this->adminT->requests[8];   // login, 2 tenant reads, 2 user reads, 3 roles, then POST
         self::assertSame('POST', $post['method']);
         self::assertSame(['hb-console'], $post['body']['roles']);
         self::assertMatchesRegularExpression('/^Hb-[0-9a-f]{32}a9!$/', $post['body']['password']);
@@ -99,14 +100,15 @@ final class ServiceManagerFlowTest extends TestCase
             ->queue(409, ['error' => 'exists'])                                      // POST /tenants
             ->queue(200, $this->ok([$this->tenantRow($s)]));                         // findTenant: present
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'nf'])                                 // GET user
+        $this->adminT->queue(200, $this->ok([]))                                     // GET /tenants/t1/users
+            ->queue(200, $this->ok([]))                                              // GET /users
             ->queue(409, ['error' => 'exists'])                                      // POST user
-            ->queue(200, $this->ok($this->userRow(['autre'])))                       // GET user re-read
+            ->queue(200, $this->ok([$this->userRow(['autre'])]))                     // tenant users re-read
             ->queue(200, $this->ok())                                                // PUT user repair
             // sync
             ->queue(200, $this->ok([$this->tenantRow($s)]))
             ->queue(200, $this->ok($this->tenantRow($s)))
-            ->queue(200, $this->ok($this->userRow(['hb-console'])))
+            ->queue(200, $this->ok([$this->userRow(['hb-console'])]))
             ->queue(200, $this->ok([]));
         $r = $this->m->provision('1', $s, null, 'Hb-x');
         self::assertSame('t1', $r['tenantId']);
@@ -180,7 +182,8 @@ final class ServiceManagerFlowTest extends TestCase
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, $this->ok([$this->tenantRow($s)]))
             ->queue(200, $this->ok($this->tenantRow($s)))
-            ->queue(200, $this->ok(['tenantId' => 'autre', 'roles' => ['hb-console'], 'status' => 'active']));
+            ->queue(200, $this->ok([]))
+            ->queue(200, $this->ok([['id' => 'u9', 'username' => 'hb-1', 'tenantId' => 'autre', 'roles' => ['hb-console'], 'status' => 'active']]));
         try {
             $this->m->sync('1', $s);
             self::fail('exception expected');
@@ -188,7 +191,7 @@ final class ServiceManagerFlowTest extends TestCase
             self::assertSame(MaxiofsError::CONFLICT, $e->type);
             self::assertStringContainsString('another tenant', $e->getMessage());
         }
-        self::assertSame(['POST', 'GET', 'GET', 'GET'], $this->methods());   // login + 3 reads: refused before any write
+        self::assertSame(['POST', 'GET', 'GET', 'GET', 'GET'], $this->methods());   // login + 4 reads: refused before any write
         self::assertSame(0, $this->adminT->remaining());
     }
 
