@@ -138,4 +138,36 @@ final class ServiceManagerSuspendTest extends TestCase
         self::assertSame(['PUT /tenants/t1'], $this->writes());
         self::assertSame(0, $this->t->remaining());
     }
+
+    public function testTerminateExplainsProtectedObjects(): void
+    {
+        $this->t->queue(200, self::ok(['version' => '1.12.0']))
+            ->queue(200, self::ok([$this->tenantRow()]))->queue(200, self::ok())->queue(200, self::ok([]))
+            ->queue(409, ['error' => 'Cannot delete tenant: objects of bucket b1 are protected by active COMPLIANCE retention or legal hold.']);
+        $r = $this->m->terminate('1');
+        self::assertFalse($r['deleted']);
+        self::assertStringStartsWith('Nothing was deleted and the tenant is suspended: lift the legal holds or wait for the end of '
+            . 'the COMPLIANCE retention, then run Terminate again', $r['report']);
+        self::assertStringContainsString('objects of bucket b1 are protected', $r['report']);
+    }
+
+    public function testOtherTerminateRefusalKeepsTheGenericReport(): void
+    {
+        $this->t->queue(200, self::ok(['version' => '1.12.0']))
+            ->queue(200, self::ok([$this->tenantRow()]))->queue(200, self::ok())->queue(200, self::ok([]))
+            ->queue(409, ['error' => 'busy']);
+        $r = $this->m->terminate('1');
+        self::assertStringStartsWith('Deletion refused by MaxIOFS, tenant left suspended: ', $r['report']);
+    }
+
+    public function testPasswordOver72BytesIsRefused(): void
+    {
+        try {
+            $this->m->changePassword('1', str_repeat('é', 37));   // 37 characters, 74 bytes
+            self::fail('exception expected');
+        } catch (\InvalidArgumentException $e) {
+            self::assertSame('The password must be at most 72 bytes long', $e->getMessage());
+        }
+        self::assertCount(0, $this->calls());
+    }
 }

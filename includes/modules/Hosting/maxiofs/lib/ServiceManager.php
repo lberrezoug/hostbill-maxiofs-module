@@ -438,8 +438,13 @@ final class ServiceManager
             if ($e->type === MaxiofsError::NETWORK) {
                 return $this->terminateRefused($sid, 'Deletion state unknown (network error), tenant may be deleted: check manually');
             }
-            return $this->terminateRefused($sid, 'Deletion refused by MaxIOFS, tenant left suspended: '
-                . (string) Redactor::redact($e->getMessage()));
+            $reason = (string) Redactor::redact($e->getMessage());
+            if ($e->httpStatus === 409 && str_contains(strtolower($reason), 'legal hold')) {
+                // MaxIOFS keeps a tenant while a legal hold or an unexpired COMPLIANCE retention protects an object.
+                return $this->terminateRefused($sid, 'Nothing was deleted and the tenant is suspended: lift the legal holds '
+                    . 'or wait for the end of the COMPLIANCE retention, then run Terminate again. ' . $reason);
+            }
+            return $this->terminateRefused($sid, 'Deletion refused by MaxIOFS, tenant left suspended: ' . $reason);
         }
         $locked = $buckets === null ? null : 0;
         foreach ($buckets ?? [] as $b) {
@@ -468,6 +473,10 @@ final class ServiceManager
     {
         if (mb_strlen($password) < 8) {
             throw new \InvalidArgumentException('The password must be at least 8 characters long');
+        }
+        if (strlen($password) > 72) {
+            // MaxIOFS stores passwords with bcrypt, which takes 72 bytes at most.
+            throw new \InvalidArgumentException('The password must be at most 72 bytes long');
         }
         $this->locked($sid, function () use ($sid, $password): void {
             $user = $this->tenantClientUser($sid);

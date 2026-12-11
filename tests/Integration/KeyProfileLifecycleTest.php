@@ -116,8 +116,15 @@ final class KeyProfileLifecycleTest extends TestCase
                 'old key');
             self::assertSame(200, LabEnv::waitStatus(
                 fn () => LabEnv::s3($new['accessKey'], $new['secretKey'], 'GET', "/$bucket/a.txt")[0], 200), 'new key');
+            // Legal Hold still ON: MaxIOFS refuses the termination, nothing is deleted.
+            $refused = $m->terminate($sid);
+            self::assertFalse($refused['deleted']);
+            self::assertStringStartsWith('Nothing was deleted and the tenant is suspended', $refused['report']);
+            $m->unsuspend($sid, []);
+            self::assertSame(200, LabEnv::waitStatus(fn () => LabEnv::s3($new['accessKey'], $new['secretKey'], 'PUT', "/$bucket/a.txt",
+                ['legal-hold' => ''], [], '<LegalHold' . self::NS . '><Status>OFF</Status></LegalHold>')[0], 200), 'legal hold OFF');
         } finally {
-            // Always cleaned up: forced deletion, objects under retention and Legal Hold included.
+            // Always cleaned up: forced deletion, objects under GOVERNANCE retention included.
             $terminated = $m->terminate($sid);
         }
 
