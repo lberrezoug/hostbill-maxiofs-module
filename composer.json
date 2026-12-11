@@ -1,0 +1,29 @@
+{
+  "name": "lberrezoug/hostbill-maxiofs-module",
+  "description": "MaxIOFS provisioning module for HostBill",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.3",
+    "ext-curl": "*",
+    "ext-json": "*"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "Maxiofs\\": "includes/modules/Hosting/maxiofs/lib/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Tests\\": "tests/"
+    }
+  },
+  "config": {
+    "platform": {
+      "php": "8.3.0"
+    }
+  }
+}
