@@ -173,10 +173,10 @@ final class ServiceManagerClientTest extends TestCase
         return $out;
     }
 
-    /** User row of GET /tenants/{t}/users; the ID equals the name, as for users created before MaxIOFS 1.12. */
+    /** Inactive user row of GET /tenants/{t}/users; the ID equals the name, as for users created before MaxIOFS 1.12. */
     private static function row(string $name, string $tenant = 't1'): array
     {
-        return ['id' => $name, 'username' => $name, 'tenantId' => $tenant, 'roles' => [], 'status' => 'active'];
+        return ['id' => $name, 'username' => $name, 'tenantId' => $tenant, 'roles' => [], 'status' => 'inactive'];
     }
 
     /** Queues GET /tenants, then one GET /tenants/t1/users per list, then the PUT tenant and PUT user of unsuspend. */

@@ -70,7 +70,7 @@ class maxiofs extends HostingModule
         'option4' => ['name' => 'Tenant', 'value' => false, 'type' => 'input', 'default' => false],
         // Credentials profile: kept access key, its secret (hidden detail, like option2) and the single bucket.
         'option5' => ['name' => 'access_key', 'value' => false, 'type' => 'input', 'default' => false],
-        // Users disabled by Suspend ("u1,u2"), re-enabled by Unsuspend.
+        // Users disabled by the Suspend of an earlier module version ("u1,u2"), re-enabled by Unsuspend.
         'option6' => ['name' => 'suspended_users', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option7' => ['name' => 'secret_key', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option8' => ['name' => 'bucket', 'value' => false, 'type' => 'input', 'default' => false],
@@ -321,7 +321,9 @@ class maxiofs extends HostingModule
                     'The service account must change its password: change it in the MaxIOFS console, then update the HostBill server');
             }
             $admin->request('GET', '/tenants');
-            $this->info('MaxIOFS connection OK: global admin service account, without 2FA, password up to date');
+            $version = $admin->serverVersion();
+            ServiceManager::assertSupportedVersion($version);
+            $this->info("MaxIOFS connection OK (MaxIOFS $version): global admin service account, without 2FA, password up to date");
             return true;
         });
     }
@@ -518,27 +520,20 @@ class maxiofs extends HostingModule
     public function Suspend()
     {
         return $this->guard('Suspend', function () {
-            // Merge with option6: a replayed or partial Suspend loses no already disabled user.
-            $users = $this->manager()->suspend($this->sid(), fn (string $u) => $this->addSuspendedUsers([$u]));
-            $this->addSuspendedUsers($users);
+            // The tenant status stops every user of the tenant; no user is changed.
+            $this->manager()->suspend($this->sid());
             return true;
         });
     }
 
-    /** @return list<string> users kept in option6 */
+    /** @return list<string> users disabled by an earlier module version, kept in option6 */
     private function suspendedUsers()
     {
         $stored = (string) ($this->details['option6']['value'] ?? '');
         return array_values(array_filter(array_map('trim', explode(',', $stored)), static fn ($u) => $u !== ''));
     }
 
-    /** @param list<string> $users */
-    private function addSuspendedUsers(array $users)
-    {
-        $this->details['option6']['value'] = implode(',', array_values(array_unique(array_merge($this->suspendedUsers(), $users))));
-    }
-
-    /** Re-enables the tenant then the users kept in option6 (empty: the customer user alone). */
+    /** Re-enables the tenant, then the users kept in option6 (empty: the customer user, if it is inactive). */
     public function Unsuspend()
     {
         return $this->guard('Unsuspend', function () {
@@ -551,8 +546,7 @@ class maxiofs extends HostingModule
     public function Terminate()
     {
         return $this->guard('Terminate', function () {
-            // Like Suspend: each disabled user is kept in option6, even if the termination is refused.
-            $r = $this->manager()->terminate($this->sid(), fn (string $u) => $this->addSuspendedUsers([$u]));
+            $r = $this->manager()->terminate($this->sid());
             if (!$r['deleted']) {
                 $this->addError(self::escape($r['report']));
                 return false;

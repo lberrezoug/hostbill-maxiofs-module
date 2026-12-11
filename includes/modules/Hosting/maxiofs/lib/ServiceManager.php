@@ -5,16 +5,22 @@ namespace Maxiofs;
 
 final class ServiceManager
 {
+    /** Oldest MaxIOFS version supported: it enforces the tenant status for every user of the tenant. */
+    public const MIN_MAXIOFS = '1.11.0';
+
     /** @var array<string,string> customer user name by service, resolved once per instance */
     private array $clientUsers = [];
     /** @var array<string,true> services whose customer user is verified in the service tenant */
     private array $verifiedUsers = [];
     /** @var array<string,string> MaxIOFS user ID of the customer user, by service */
     private array $userIds = [];
+    /** @var array<string,array<string,mixed>> row of the customer user when it was verified, by service */
+    private array $userRows = [];
     /** @var array<string,array<string,array<string,mixed>>> users just created, by tenant then username, until their next read */
     private array $createdUsers = [];
 
     private bool $rolesEnsured = false;
+    private bool $serverChecked = false;
 
     public function __construct(
         private readonly ConsoleClient $admin,
@@ -297,44 +303,50 @@ final class ServiceManager
     }
 
     /**
-     * Suspends the service: ALL active users of the tenant become inactive (the customer may have created
-     * others), then the tenant. Users read by GET /tenants/{t}/users, filtered on the service tenant.
-     * $onUserDisabled(string $user): called after each disabled user, even if what follows fails
-     * (partial suspension: the caller keeps the list for unsuspend).
-     * @return list<string> users set to inactive by this call (to restore at unsuspend)
+     * Refuses (INVALID) a MaxIOFS older than MIN_MAXIOFS, before any write: an older server ignores the tenant status,
+     * so a suspension would leave the customer's access open. Read once per instance; a pre-release suffix is ignored.
      */
-    public function suspend(string $sid, ?callable $onUserDisabled = null): array
+    public function assertSupportedServer(): void
     {
-        return $this->locked($sid, fn () => $this->suspendTenant($sid, $this->tenantId($sid), $onUserDisabled));
+        if ($this->serverChecked) {
+            return;
+        }
+        self::assertSupportedVersion($this->admin->serverVersion());
+        $this->serverChecked = true;
     }
 
-    /** @return list<string> */
-    private function suspendTenant(string $sid, string $tid, ?callable $onUserDisabled = null): array
+    /** Refuses (INVALID) a MaxIOFS version older than MIN_MAXIOFS ("1.12.1-nightly-abc" counts as 1.12.1). */
+    public static function assertSupportedVersion(string $found): void
     {
-        $done = [];
-        foreach ($this->tenantUsers($tid) as $u) {
-            if (strtolower((string) ($u['status'] ?? '')) === 'active') {
-                try {
-                    $this->admin->request('PUT', '/users/' . rawurlencode(self::userId($u)), ['status' => 'inactive']);
-                } catch (MaxiofsError $e) {
-                    // Suspension interrupted: the tenant stays active, the already disabled users are recorded.
-                    $this->log->log('service.suspend_partial', ['service' => $sid, 'users' => $done]);
-                    throw $e;
-                }
-                $done[] = $u['username'];
-                if ($onUserDisabled !== null) {
-                    $onUserDisabled($u['username']);
-                }
-            }
+        $plain = preg_match('/^\d+\.\d+\.\d+/', ltrim($found, 'vV'), $m) === 1 ? $m[0] : '';
+        if ($plain === '' || version_compare($plain, self::MIN_MAXIOFS, '<')) {
+            throw new MaxiofsError(MaxiofsError::INVALID, sprintf('MaxIOFS %s or later is required (found %s)',
+                self::MIN_MAXIOFS, $found !== '' ? $found : 'unknown version'));
         }
-        $this->admin->request('PUT', '/tenants/' . rawurlencode($tid), ['status' => 'inactive']);
-        $this->log->log('service.suspended', ['service' => $sid, 'users' => $done]);
-        return $done;
     }
 
     /**
-     * Reactivates the service: the tenant first, then the users in $users ([] = the customer user alone, verified
-     * in the tenant). A name no longer in the tenant is ignored and logged.
+     * Suspends the service: the tenant becomes inactive, which stops every user of the tenant (console, access keys,
+     * presigned URLs, share links). No user is changed: MaxIOFS keeps a tenant's last administrator active.
+     */
+    public function suspend(string $sid): void
+    {
+        $this->locked($sid, function () use ($sid): void {
+            $this->assertSupportedServer();
+            $this->suspendTenant($sid, $this->tenantId($sid));
+        });
+    }
+
+    private function suspendTenant(string $sid, string $tid): void
+    {
+        $this->admin->request('PUT', '/tenants/' . rawurlencode($tid), ['status' => 'inactive']);
+        $this->log->log('service.suspended', ['service' => $sid]);
+    }
+
+    /**
+     * Reactivates the service: the tenant first, then the users in $users, disabled by an earlier module version
+     * ([] = the customer user alone, verified in the tenant, only if it is inactive). A name no longer in the tenant
+     * is ignored and logged.
      * @param list<string> $users
      */
     public function unsuspend(string $sid, array $users): void
@@ -347,7 +359,9 @@ final class ServiceManager
     {
         $tid = $this->tenantId($sid);
         if ($users === []) {
-            $ids = [$this->tenantClientUser($sid, $tid) => $this->userIds[$sid]];   // before any write
+            $user = $this->tenantClientUser($sid, $tid);                            // before any write
+            $active = strtolower((string) ($this->userRows[$sid]['status'] ?? '')) === 'active';
+            $ids = $active ? [] : [$user => $this->userIds[$sid]];
         } else {
             $present = [];
             foreach ($this->tenantUsers($tid) as $u) {
@@ -383,18 +397,20 @@ final class ServiceManager
 
     /**
      * Termination: suspend, then `DELETE /tenants/{id}?force=true`, the module's only forced call. Everything the
-     * tenant owns is deleted, buckets under Object Lock retention (COMPLIANCE included) and frozen objects
-     * included; buckets are not inspected beforehand. A MaxIOFS error on DELETE leaves the tenant suspended.
-     * $onUserDisabled: as for suspend().
+     * tenant owns is deleted; MaxIOFS refuses while a legal hold or an unexpired COMPLIANCE retention remains, and
+     * the tenant then stays suspended.
      * @return array{deleted:bool,report:string}
      */
-    public function terminate(string $sid, ?callable $onUserDisabled = null): array
+    public function terminate(string $sid): array
     {
-        return $this->locked($sid, fn () => $this->terminateUnlocked($sid, $onUserDisabled));
+        return $this->locked($sid, function () use ($sid): array {
+            $this->assertSupportedServer();
+            return $this->terminateUnlocked($sid);
+        });
     }
 
     /** @return array{deleted:bool,report:string} */
-    private function terminateUnlocked(string $sid, ?callable $onUserDisabled): array
+    private function terminateUnlocked(string $sid): array
     {
         $name = $this->tenantName($sid);
         $tenants = $this->admin->request('GET', '/tenants');
@@ -409,7 +425,7 @@ final class ServiceManager
             return ['deleted' => true, 'report' => 'Tenant already absent'];
         }
         $tid = (string) $tenant['id'];
-        $this->suspendTenant($sid, $tid, $onUserDisabled);
+        $this->suspendTenant($sid, $tid);
         // Only used for the log counts: a failure here must not block the deletion.
         try {
             $buckets = $this->tenantBuckets($tid);
@@ -676,6 +692,7 @@ final class ServiceManager
     {
         $this->verifiedUsers[$sid] = true;
         $this->userIds[$sid] = self::userId($u);
+        $this->userRows[$sid] = $u;
     }
 
     /**

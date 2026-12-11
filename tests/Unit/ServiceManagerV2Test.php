@@ -459,38 +459,6 @@ final class ServiceManagerV2Test extends TestCase
         $this->adminT->queue(200, self::ok([$this->tenantRow($this->state())]));            // GET /tenants
     }
 
-    public function testSuspendDisablesEveryActiveUserOfTheTenantThenTheTenant(): void
-    {
-        $this->queueTenant();
-        $this->adminT->queue(200, self::ok([$this->userRow('u1'), $this->userRow('u2', 'ACTIVE'), $this->userRow('u3', 'inactive'),
-            $this->userRow('x9', 'active', 'autre')]))
-            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
-        self::assertSame(['u1', 'u2'], $this->m->suspend('1'));
-        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /users/id-u1', 'PUT /users/id-u2', 'PUT /tenants/t1'], $this->calls());
-        self::assertSame(['status' => 'inactive'], $this->find('PUT', '/users/id-u1')[0]['body']);
-        self::assertSame(['status' => 'inactive'], $this->find('PUT', '/tenants/t1')[0]['body']);
-        self::assertSame([], $this->find('PUT', '/users/u3'));
-        self::assertSame([], $this->find('PUT', '/users/x9'));
-        self::assertSame(0, $this->adminT->remaining());
-    }
-
-    public function testSuspendPartialFailureLogsDisabledUsersAndRethrowsWithoutTouchingTenant(): void
-    {
-        $this->queueTenant();
-        $this->adminT->queue(200, self::ok([$this->userRow('u1'), $this->userRow('u2')]))
-            ->queue(200, self::ok())->queue(500, ['error' => 'boom']);
-        $seen = [];
-        try {
-            $this->m->suspend('1', static function (string $u) use (&$seen): void { $seen[] = $u; });
-            self::fail('exception expected');
-        } catch (MaxiofsError $e) {
-            self::assertSame(MaxiofsError::UNAVAILABLE, $e->type);
-        }
-        self::assertSame(['u1'], $seen, 'each disabled user is reported before the failure');
-        self::assertContains(['service.suspend_partial', ['service' => '1', 'users' => ['u1']]], $this->logs);
-        self::assertSame([], $this->find('PUT', '/tenants/t1'));
-    }
-
     public function testUnsuspendWithListReactivatesTenantFirstAndSkipsUnknownUser(): void
     {
         $this->queueTenant();
@@ -503,16 +471,14 @@ final class ServiceManagerV2Test extends TestCase
         self::assertContains(['user.unsuspend_skipped', ['user' => 'ghost']], $this->logs);
     }
 
-    public function testUnsuspendWithEmptyListReactivatesVerifiedClientUserOnly(): void
+    private function queueVersion(): void
     {
-        $this->queueTenant();
-        $this->adminT->queue(200, self::ok([self::user(['hb-console'])]))->queue(200, self::ok())->queue(200, self::ok());
-        $this->m->unsuspend('1', []);
-        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'PUT /tenants/t1', 'PUT /users/hb-1'], $this->calls());
+        $this->adminT->queue(200, self::ok(['version' => '1.12.0']));                      // GET /version
     }
 
     public function testTerminateOfMissingTenantWritesNothing(): void
     {
+        $this->queueVersion();
         $this->adminT->queue(200, self::ok([]));
         self::assertSame(['deleted' => true, 'report' => 'Tenant already absent'], $this->m->terminate('1'));
         self::assertSame([], $this->writes());
@@ -520,29 +486,31 @@ final class ServiceManagerV2Test extends TestCase
 
     public function testTerminateRefusesWhenOnlyALegacyTenantExists(): void
     {
+        $this->queueVersion();
         $this->adminT->queue(200, self::ok([['id' => 'old', 'name' => 'hb-1', 'status' => 'active'],
             ['id' => 'x', 'name' => 'hb-99', 'status' => 'active']]));
         $r = $this->m->terminate('1');
         self::assertFalse($r['deleted']);
         self::assertSame('Legacy tenant hb-1 found: delete it manually in the MaxIOFS console', $r['report']);
-        self::assertSame(['GET /tenants'], $this->calls());
+        self::assertSame(['GET /version', 'GET /tenants'], $this->calls());
         self::assertContains(['service.terminate_refused', ['service' => '1', 'report' => $r['report']]], $this->logs);
     }
 
     public function testTerminateIgnoresOtherTenantsWhenNeitherNameExists(): void
     {
+        $this->queueVersion();
         $this->adminT->queue(200, self::ok([['id' => 'x', 'name' => 'hb-11', 'status' => 'active'],
             ['id' => 'y', 'name' => 'hb-1201-11', 'status' => 'active']]));
         self::assertSame(['deleted' => true, 'report' => 'Tenant already absent'], $this->m->terminate('1'));
-        self::assertSame(['GET /tenants'], $this->calls());
+        self::assertSame(['GET /version', 'GET /tenants'], $this->calls());
     }
 
-    /** Start of a termination: tenant, suspension (u1), bucket list. No per-bucket read. */
+    /** Start of a termination: version, tenant, suspension, bucket list. No per-bucket read. */
     private function queueTerminateHead(array $buckets): void
     {
+        $this->queueVersion();
         $this->queueTenant();                                                                // GET /tenants
-        $this->adminT->queue(200, self::ok([$this->userRow('u1')]))                          // GET users
-            ->queue(200, self::ok())->queue(200, self::ok())                                 // PUT user, PUT tenant
+        $this->adminT->queue(200, self::ok())                                                // PUT tenant
             ->queue(200, self::ok(['buckets' => $buckets]));                                 // GET /buckets
     }
 
@@ -574,16 +542,6 @@ final class ServiceManagerV2Test extends TestCase
         self::assertContains(['service.terminated', ['service' => '1', 'tenant' => 't1', 'force' => true,
             'buckets' => 5, 'lockedBuckets' => 3]], $this->logs);
         self::assertStringNotContainsString('hunter2', json_encode($this->logs));
-    }
-
-    public function testTerminateReportsEachDisabledUserThroughTheCallback(): void
-    {
-        $this->queueTerminateHead([self::bucket('archives', ['mode' => 'COMPLIANCE', 'days' => 30])]);
-        $this->adminT->queue(204, '');
-        $seen = [];
-        $r = $this->m->terminate('1', static function (string $u) use (&$seen): void { $seen[] = $u; });
-        self::assertTrue($r['deleted']);
-        self::assertSame(['u1'], $seen);
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('deleteFailures')]
@@ -620,9 +578,9 @@ final class ServiceManagerV2Test extends TestCase
 
     public function testTerminateProceedsWhenBucketListFailsAndLogsNullCounts(): void
     {
+        $this->queueVersion();
         $this->queueTenant();
-        $this->adminT->queue(200, self::ok([$this->userRow('u1')]))
-            ->queue(200, self::ok())->queue(200, self::ok())
+        $this->adminT->queue(200, self::ok())
             ->queue(500, ['error' => 'boom'])
             ->queue(204, '');
         $r = $this->m->terminate('1');

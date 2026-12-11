@@ -353,9 +353,18 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->connected();
         $t = $this->okLogin()->queue(200, self::ok(['roles' => ['admin'], 'twoFactorEnabled' => false]))
-            ->queue(200, self::ok([]));
+            ->queue(200, self::ok([]))->queue(200, self::ok(['version' => '1.12.0']));
         self::assertTrue($m->testConnectionWith($t));
-        self::assertStringContainsString('MaxIOFS connection OK', implode("\n", $m->infos));
+        self::assertStringContainsString('MaxIOFS connection OK (MaxIOFS 1.12.0)', implode("\n", $m->infos));
+    }
+
+    public function testConnectionRefusesAnOlderServer(): void
+    {
+        $m = $this->connected();
+        $t = $this->okLogin()->queue(200, self::ok(['roles' => ['admin'], 'twoFactorEnabled' => false]))
+            ->queue(200, self::ok([]))->queue(200, self::ok(['version' => '1.10.0']));
+        self::assertFalse($m->testConnectionWith($t));
+        self::assertStringContainsString('MaxIOFS 1.11.0 or later is required (found 1.10.0)', implode("\n", $m->errors));
     }
 
     public function testConnectionRefusesAccountWith2fa(): void
@@ -727,92 +736,66 @@ final class HostbillAdapterTest extends TestCase
 
     private static function userRow(string $name, string $status = 'active'): array
     {
-        return ['username' => $name, 'tenantId' => 't1', 'status' => $status];
+        return ['id' => 'id-' . $name, 'username' => $name, 'tenantId' => 't1', 'status' => $status];
     }
 
-    public function testSuspendStoresDisabledUsersThenUnsuspendRestoresAndClearsThem(): void
+    /** @return list<string> paths of the PUT requests */
+    private static function puts(FakeTransport $t): array
+    {
+        return array_values(array_map(static fn ($r) => (string) parse_url($r['url'], PHP_URL_PATH),
+            array_filter($t->requests, static fn ($r) => $r['method'] === 'PUT')));
+    }
+
+    public function testSuspendSetsOnlyTheTenantInactiveAndStoresNoUser(): void
+    {
+        $m = $this->connected();
+        $m->account_details = ['id' => '42', 'client_id' => '1201'];
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.12.0']))
+            ->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok());
+        $m->useTransport($t);
+        self::assertTrue($m->Suspend());
+        self::assertSame(['/api/v1/tenants/t1'], self::puts($t));
+        self::assertSame(['status' => 'inactive'], end($t->requests)['body']);
+        self::assertEmpty($m->detailValue('option6'));
+        self::assertSame(0, $t->remaining());
+    }
+
+    public function testSuspendOnAnOlderServerWritesNothing(): void
+    {
+        $m = $this->connected();
+        $m->account_details = ['id' => '42', 'client_id' => '1201'];
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.10.0']));
+        $m->useTransport($t);
+        self::assertFalse($m->Suspend());
+        self::assertSame([], self::puts($t));
+        self::assertStringContainsString('MaxIOFS 1.11.0 or later is required', implode("\n", $m->errors));
+    }
+
+    public function testUnsuspendRestoresUsersStoredByAnEarlierVersion(): void
+    {
+        $m = $this->connected();
+        $m->account_details = ['id' => '42', 'client_id' => '1201'];
+        $m->setDetail('option6', 'u1,u2');
+        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
+            ->queue(200, self::ok([self::userRow('u1', 'inactive'), self::userRow('u2', 'inactive'), self::userRow('u3', 'inactive')]))
+            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
+        $m->useTransport($t);
+        self::assertTrue($m->Unsuspend());
+        self::assertSame(['/api/v1/tenants/t1', '/api/v1/users/id-u1', '/api/v1/users/id-u2'], self::puts($t));
+        self::assertSame('', $m->detailValue('option6'));
+        self::assertSame(0, $t->remaining());
+    }
+
+    public function testUnsuspendWithoutStoredUsersReactivatesOnlyTheTenant(): void
     {
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
-            ->queue(200, self::ok([self::userRow('u1'), self::userRow('u2'), self::userRow('u3', 'inactive')]))
-            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
-        $m->useTransport($t);
-        self::assertTrue($m->Suspend());
-        self::assertSame('u1,u2', $m->detailValue('option6'));
-
-        $t2 = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
-            ->queue(200, self::ok([self::userRow('u1', 'inactive'), self::userRow('u2', 'inactive'), self::userRow('u3', 'inactive')]))
-            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
-        $m->useTransport($t2);
-        self::assertTrue($m->Unsuspend());
-        $puts = array_values(array_filter($t2->requests, static fn ($r) => $r['method'] === 'PUT'));
-        self::assertSame(['/api/v1/tenants/t1', '/api/v1/users/u1', '/api/v1/users/u2'],
-            array_map(static fn ($r) => parse_url($r['url'], PHP_URL_PATH), $puts));
-        self::assertSame('', $m->detailValue('option6'));
-        self::assertSame(0, $t2->remaining());
-    }
-
-    /** Queue of a Suspend: tenant, tenant users, then the given responses. */
-    private function suspendQueue(array $users, array $responses): FakeTransport
-    {
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok($users));
-        foreach ($responses as $st) {
-            $t->queue($st, $st >= 400 ? ['error' => 'boom'] : self::ok());
-        }
-        return $t;
-    }
-
-    private function unsuspendQueue(): FakeTransport
-    {
-        return $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
-            ->queue(200, self::ok([self::userRow('u1', 'inactive'), self::userRow('u2', 'inactive')]))
-            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
-    }
-
-    /** @return list<string> paths of the user PUTs */
-    private static function userPuts(FakeTransport $t): array
-    {
-        $out = [];
-        foreach ($t->requests as $r) {
-            $path = (string) parse_url($r['url'], PHP_URL_PATH);
-            if ($r['method'] === 'PUT' && str_starts_with($path, '/api/v1/users/')) {
-                $out[] = $path;
-            }
-        }
-        return $out;
-    }
-
-    public function testSuspendTwiceThenUnsuspendReactivatesBothUsers(): void
-    {
-        $m = $this->connected();
-        $m->account_details = ['id' => '42', 'client_id' => '1201'];
-        $m->useTransport($this->suspendQueue([self::userRow('u1'), self::userRow('u2')], [200, 200, 200]));
-        self::assertTrue($m->Suspend());
-        $m->useTransport($this->suspendQueue([self::userRow('u1', 'inactive'), self::userRow('u2', 'inactive')], [200]));
-        self::assertTrue($m->Suspend());
-        self::assertSame('u1,u2', $m->detailValue('option6'));
-        $t = $this->unsuspendQueue();
+            ->queue(200, self::ok([self::userRow('hb-42')]))->queue(200, self::ok());
         $m->useTransport($t);
         self::assertTrue($m->Unsuspend());
-        self::assertSame(['/api/v1/users/u1', '/api/v1/users/u2'], self::userPuts($t));
-    }
-
-    public function testPartialSuspendThenReplayThenUnsuspendReactivatesBothUsers(): void
-    {
-        $m = $this->connected();
-        $m->account_details = ['id' => '42', 'client_id' => '1201'];
-        $m->useTransport($this->suspendQueue([self::userRow('u1'), self::userRow('u2')], [200, 500]));
-        self::assertFalse($m->Suspend());
-        self::assertSame('u1', $m->detailValue('option6'));
-        $m->useTransport($this->suspendQueue([self::userRow('u1', 'inactive'), self::userRow('u2')], [200, 200]));
-        self::assertTrue($m->Suspend());
-        self::assertSame('u1,u2', $m->detailValue('option6'));
-        $t = $this->unsuspendQueue();
-        $m->useTransport($t);
-        self::assertTrue($m->Unsuspend());
-        self::assertSame(['/api/v1/users/u1', '/api/v1/users/u2'], self::userPuts($t));
-        self::assertSame('', $m->detailValue('option6'));
+        self::assertSame(['/api/v1/tenants/t1'], self::puts($t));
+        self::assertSame(0, $t->remaining());
     }
 
     public function testUnsuspendFailureKeepsSuspendedUsers(): void
@@ -831,7 +814,7 @@ final class HostbillAdapterTest extends TestCase
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $bucket = ['name' => '<b>x', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true,
             'rule' => ['defaultRetention' => ['mode' => 'COMPLIANCE', 'days' => 7]]]];
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok([]))
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.12.0']))->queue(200, self::ok([$this->tenant42()]))
             ->queue(200, self::ok())->queue(200, self::ok([$bucket]))->queue(409, ['error' => 'Tenant <b>x busy']);
         $m->useTransport($t);
         self::assertFalse($m->Terminate());
@@ -839,22 +822,6 @@ final class HostbillAdapterTest extends TestCase
         self::assertStringStartsWith('Deletion refused by MaxIOFS, tenant left suspended: ', $m->errors[0]);
         self::assertStringContainsString('&lt;b&gt;x', $m->errors[0]);
         self::assertStringNotContainsString('<b>', $m->errors[0]);
-    }
-
-    public function testTerminateRefusedOnActiveServiceKeepsDisabledUsersInOption6(): void
-    {
-        $m = $this->connected();
-        $m->account_details = ['id' => '42', 'client_id' => '1201'];
-        $bucket = ['name' => 'archives', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true,
-            'rule' => ['defaultRetention' => ['mode' => 'COMPLIANCE', 'days' => 7]]]];
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
-            ->queue(200, self::ok([self::userRow('u1'), self::userRow('u2')]))
-            ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok())    // PUT u1, PUT u2, PUT tenant
-            ->queue(200, self::ok([$bucket]))->queue(409, ['error' => 'Tenant busy']);
-        $m->useTransport($t);
-        self::assertFalse($m->Terminate());
-        self::assertSame('u1,u2', $m->detailValue('option6'));
-        self::assertSame(0, $t->remaining());
     }
 
     public function testChangePackageRecreatesMissingUserWithStoredPasswordNeverShown(): void
@@ -1614,7 +1581,7 @@ final class HostbillAdapterTest extends TestCase
         $m->setDetail('option5', 'AK1');
         $m->setDetail('option7', self::SECRET);
         $m->setDetail('option8', '1201-archive');
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok([]))   // tenant, users
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.12.0']))->queue(200, self::ok([$this->tenant42()]))
             ->queue(200, self::ok())->queue(200, self::ok([]))->queue(200, self::ok());          // PUT tenant, buckets, DELETE
         $m->useTransport($t);
         self::assertTrue($m->Terminate());
@@ -1632,7 +1599,7 @@ final class HostbillAdapterTest extends TestCase
         $m->setDetail('option7', self::SECRET);
         $bucket = ['name' => 'archives', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true,
             'rule' => ['defaultRetention' => ['mode' => 'COMPLIANCE', 'days' => 7]]]];
-        $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok([]))
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.12.0']))->queue(200, self::ok([$this->tenant42()]))
             ->queue(200, self::ok())->queue(200, self::ok([$bucket]))->queue(409, ['error' => 'Tenant <b>x busy']);
         $m->useTransport($t);
         self::assertFalse($m->Terminate());

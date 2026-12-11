@@ -51,8 +51,9 @@ final class ServiceManagerSyncTest extends TestCase
                 'objectlock' => '0'], $c));
             self::assertSame(['hbtest-console'], self::roles($r1['user']));
 
-            // Roles modified by hand: the synchronization repairs them.
-            LabEnv::adminClient()->request('PUT', '/users/' . rawurlencode((string) LabEnv::userId($r1['user'])), ['roles' => ['hbtest-std']]);
+            // Roles modified by hand (an extra role: MaxIOFS keeps a tenant's last administrator): the synchronization repairs them.
+            LabEnv::adminClient()->request('PUT', '/users/' . rawurlencode((string) LabEnv::userId($r1['user'])),
+                ['roles' => ['hbtest-console', 'read']]);
             $alerts = $m->sync($sid, DesiredState::fromOptions(['storage' => '1', 'buckets' => '2', 'keys' => '1',
                 'objectlock' => '0'], $c));
             self::assertSame(['hbtest-console'], self::roles($r1['user']));
