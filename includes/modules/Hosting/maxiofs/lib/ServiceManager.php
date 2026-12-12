@@ -5,8 +5,11 @@ namespace Maxiofs;
 
 final class ServiceManager
 {
-    /** Oldest MaxIOFS version supported: it enforces the tenant status for every user of the tenant. */
-    public const MIN_MAXIOFS = '1.11.0';
+    /**
+     * Oldest MaxIOFS version supported: it enforces the tenant status for every user of the tenant, addresses users by
+     * ID and carries the security fixes the module relies on.
+     */
+    public const MIN_MAXIOFS = '1.12.0';
 
     /** @var array<string,string> customer user name by service, resolved once per instance */
     private array $clientUsers = [];

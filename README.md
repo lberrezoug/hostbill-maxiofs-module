@@ -51,7 +51,7 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 |---|---|
 | HostBill | Tested with build 2026-11-10 |
 | PHP | 8.3, with the `curl` extension |
-| MaxIOFS | 1.11.0 or later (tested with 1.11.0 and 1.12.0) |
+| MaxIOFS | 1.12.0 or later |
 
 The HostBill server must reach the MaxIOFS console API, and the log folder (default `/home/hostbill/templates_c/`) must be writable by HostBill.
 
@@ -249,9 +249,9 @@ MaxIOFS refuses the deletion while an object of the tenant is under legal hold o
 3. Run *Synchronize* on every service: it creates the new roles and moves each client user to its role.
 4. In the MaxIOFS console (**Users**), check that no user still holds `<prefix>-std`, `<prefix>-cors`, `<prefix>-versions`, `<prefix>-credentials` or `<prefix>-retention`: users created by clients are not moved by the module. Give them the new role, then delete the old roles. MaxIOFS deletes a role even when users still hold it, and those users then lose their rights.
 5. Enable the Console Access widget on `credentials` products with a retention, set a console password on their existing services with *Change Password*, and add the `mxs_password_not_set` translation key if you translate the widgets.
-6. Run *Test Connection*: it checks that MaxIOFS is 1.11.0 or later.
+6. Run *Test Connection*: it checks that MaxIOFS is 1.12.0 or later.
 
-Upgrade this module before upgrading MaxIOFS to 1.12: earlier versions of the module cannot create, suspend or terminate services on MaxIOFS 1.12.
+Upgrade MaxIOFS to 1.12.0 first, then this module, and do not run HostBill actions on MaxIOFS services in between: earlier versions of the module cannot create, suspend or terminate services on MaxIOFS 1.12.
 
 ## Client area translation
 

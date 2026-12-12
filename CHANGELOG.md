@@ -5,14 +5,13 @@ Each version is also published as a GitHub release with its archives and checksu
 
 ## 2.5.0
 
-Supports MaxIOFS 1.11.0 and 1.12.0. Upgrade the module before upgrading MaxIOFS to 1.12. See *Upgrading from 1.0.0*
-in the README.
+Requires MaxIOFS 1.12.0 or later. Upgrade MaxIOFS first, then the module. See *Upgrading from 1.0.0* in the README.
 
 - MaxIOFS 1.12: users are addressed by their ID, which MaxIOFS 1.12 gives new users instead of their name.
-- Suspension sets the tenant inactive and changes no user: MaxIOFS 1.11.0 and later stop every user of an inactive
+- Suspension sets the tenant inactive and changes no user: MaxIOFS stops every user of an inactive
   tenant, and MaxIOFS 1.12 keeps a tenant's last administrator active. *Unsuspend* still reactivates users disabled by
   earlier versions of the module.
-- *Test Connection*, *Suspend* and *Terminate* refuse MaxIOFS older than 1.11.0.
+- *Test Connection*, *Suspend* and *Terminate* refuse MaxIOFS older than 1.12.0.
 - Termination deletes the whole tenant. When MaxIOFS refuses it because of a legal hold or an unexpired COMPLIANCE
   retention, nothing is deleted, the service stays suspended and the module says what to do.
 - New product options `RoleAdd` and `RoleRemove`: actions added to or removed from the default role, per product.

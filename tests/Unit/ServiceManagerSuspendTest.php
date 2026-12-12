@@ -13,7 +13,7 @@ use Maxiofs\ServiceManager;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeTransport;
 
-/** Suspension through the tenant status, which MaxIOFS 1.11.0 and later enforce for every user of the tenant. */
+/** Suspension through the tenant status, which MaxIOFS enforces for every user of the tenant. */
 final class ServiceManagerSuspendTest extends TestCase
 {
     private Config $c;
@@ -72,7 +72,8 @@ final class ServiceManagerSuspendTest extends TestCase
     public static function olderServers(): iterable
     {
         yield '1.10.0' => ['1.10.0'];
-        yield 'nightly before 1.11' => ['1.10.1-nightly-61c4935'];
+        yield '1.11.0' => ['1.11.0'];
+        yield 'nightly before 1.12' => ['1.11.1-nightly-abc1234'];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('olderServers')]
@@ -84,7 +85,7 @@ final class ServiceManagerSuspendTest extends TestCase
             self::fail('exception expected');
         } catch (MaxiofsError $e) {
             self::assertSame(MaxiofsError::INVALID, $e->type);
-            self::assertStringContainsString("MaxIOFS 1.11.0 or later is required (found $version)", $e->getMessage());
+            self::assertStringContainsString("MaxIOFS 1.12.0 or later is required (found $version)", $e->getMessage());
         }
         self::assertSame([], $this->writes());
     }
@@ -201,7 +202,7 @@ final class ServiceManagerSuspendTest extends TestCase
             self::fail('exception expected');
         } catch (MaxiofsError $e) {
             self::assertSame(MaxiofsError::INVALID, $e->type);
-            self::assertStringContainsString('MaxIOFS 1.11.0 or later is required (found unknown version)', $e->getMessage());
+            self::assertStringContainsString('MaxIOFS 1.12.0 or later is required (found unknown version)', $e->getMessage());
         }
     }
 }

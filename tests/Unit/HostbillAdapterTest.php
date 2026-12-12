@@ -362,9 +362,9 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->connected();
         $t = $this->okLogin()->queue(200, self::ok(['roles' => ['admin'], 'twoFactorEnabled' => false]))
-            ->queue(200, self::ok([]))->queue(200, self::ok(['version' => '1.10.0']));
+            ->queue(200, self::ok([]))->queue(200, self::ok(['version' => '1.11.0']));
         self::assertFalse($m->testConnectionWith($t));
-        self::assertStringContainsString('MaxIOFS 1.11.0 or later is required (found 1.10.0)', implode("\n", $m->errors));
+        self::assertStringContainsString('MaxIOFS 1.12.0 or later is required (found 1.11.0)', implode("\n", $m->errors));
     }
 
     public function testConnectionRefusesAccountWith2fa(): void
@@ -764,11 +764,11 @@ final class HostbillAdapterTest extends TestCase
     {
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
-        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.10.0']));
+        $t = $this->okLogin()->queue(200, self::ok(['version' => '1.11.0']));
         $m->useTransport($t);
         self::assertFalse($m->Suspend());
         self::assertSame([], self::puts($t));
-        self::assertStringContainsString('MaxIOFS 1.11.0 or later is required', implode("\n", $m->errors));
+        self::assertStringContainsString('MaxIOFS 1.12.0 or later is required', implode("\n", $m->errors));
     }
 
     public function testUnsuspendRestoresUsersStoredByAnEarlierVersion(): void

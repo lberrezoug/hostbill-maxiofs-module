@@ -20,7 +20,7 @@ declare(strict_types=1);
  *  - credentials-app (APP): object retention (GOVERNANCE, one day at most) and Legal Hold accepted; lifecycle,
  *    bucket creation/deletion, Object Lock configuration, console login refused.
  *  - console also turns Object Lock on for an existing versioned bucket (allowed by its default role); a canned ACL at
- *    bucket creation is refused on MaxIOFS 1.12 and later.
+ *    bucket creation is refused.
  *  - end of each combo: terminate(). With a legal hold active (archive) MaxIOFS refuses it and nothing is deleted;
  *    the service is reactivated, the holds lifted, and terminate() deletes the tenant (GOVERNANCE retention included).
  * Other checks (life cycle, quotas, bandwidth): tests/Integration/.
@@ -102,9 +102,6 @@ if (empty(LabEnv::secrets()['svc_password']) || !@fsockopen((string) parse_url(L
     exit(2);
 }
 $only = $argv[1] ?? '';
-// MaxIOFS 1.12 reads x-amz-acl at bucket creation and asks s3:PutBucketAcl for it; earlier versions ignore it.
-$lab112 = version_compare((string) preg_replace('/[^0-9.].*$/', '', LabEnv::adminClient()->serverVersion()), '1.12.0', '>=');
-$aclAtCreation = version_compare((string) preg_replace('/[^0-9.].*$/', '', LabEnv::adminClient()->serverVersion()), '1.12.0', '>=');
 $c = new Config(prefix: 'hbtest');
 $m = LabEnv::manager($c);
 $admin = LabEnv::adminClient();
@@ -186,16 +183,15 @@ try {
                 ck($combo, $tmp, "put-bucket-versioning Enabled ($who)", true,
                     "s3api put-bucket-versioning --bucket $bk --versioning-configuration Status=Enabled");
             }
-            // Object Lock turned on for an existing versioned bucket: the console role holds the right; MaxIOFS 1.12 and
-            // later allow it, earlier versions only at bucket creation.
+            // Object Lock turned on for an existing versioned bucket: the console role holds the right.
             $xb = "hbtest-$sid-x";
             ck($combo, $tmp, 'create-bucket (own, for Object Lock later)', true, "s3api create-bucket --bucket $xb");
             ck($combo, $tmp, 'put-bucket-versioning Enabled (later Object Lock)', true,
                 "s3api put-bucket-versioning --bucket $xb --versioning-configuration Status=Enabled");
-            ck($combo, $tmp, 'put-object-lock-configuration on an existing bucket', $lab112,
-                "s3api put-object-lock-configuration --bucket $xb --object-lock-configuration $lockConf", 'InvalidBucketState');
-            // A canned ACL at creation, even private, asks s3:PutBucketAcl on MaxIOFS 1.12.
-            ck($combo, $tmp, 'create-bucket with x-amz-acl private', !$aclAtCreation,
+            ck($combo, $tmp, 'put-object-lock-configuration on an existing bucket', true,
+                "s3api put-object-lock-configuration --bucket $xb --object-lock-configuration $lockConf");
+            // A canned ACL at creation, even private, asks s3:PutBucketAcl, which the console role does not hold.
+            ck($combo, $tmp, 'create-bucket with x-amz-acl private', false,
                 "s3api create-bucket --bucket hbtest-$sid-a --acl private");
             ck($combo, $tmp, 'put-bucket-versioning Suspended (own)', true,
                 "s3api put-bucket-versioning --bucket $cb --versioning-configuration Status=Suspended");
