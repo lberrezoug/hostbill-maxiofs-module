@@ -65,7 +65,8 @@ final class ServiceManagerClientTest extends TestCase
     /** Customer user read right after the tenant reads, before any write. */
     private function queueUser(): void
     {
-        $this->adminT->queue(200, self::ok(['tenantId' => 't1', 'roles' => ['hb-console'], 'status' => 'active']));  // GET customer user
+        $this->adminT->queue(200, self::ok([['id' => 'hb-1', 'username' => 'hb-1', 'tenantId' => 't1', 'roles' => ['hb-console'],
+            'status' => 'active']]));                                                              // GET /tenants/t1/users
     }
 
     /** Queue of a synchronization without differences, after the tenant write (if any). */
@@ -87,6 +88,7 @@ final class ServiceManagerClientTest extends TestCase
     {
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, self::ok([]))                                                   // findTenant: absent
+            ->queue(200, self::ok([]))                                                            // GET /users: name free
             ->queue(500, ['error' => 'test stopped after the tenant creation']);               // POST /tenants
         try {
             $this->manager(new ClientProfile(displayName: 'Example Corp'))->provision('1', $s, null, 'Hb-x');
@@ -99,7 +101,7 @@ final class ServiceManagerClientTest extends TestCase
     public function testProvisionWithoutClientNameUsesTenantName(): void
     {
         $s = DesiredState::fromOptions([], $this->c);
-        $this->adminT->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))->queue(500, ['error' => 'stop']);
         try {
             $this->manager(new ClientProfile())->provision('1', $s, null, 'Hb-x');
         } catch (\Maxiofs\MaxiofsError) {
@@ -172,12 +174,25 @@ final class ServiceManagerClientTest extends TestCase
         return $out;
     }
 
+    /** Inactive user row of GET /tenants/{t}/users; the ID equals the name, as for users created before MaxIOFS 1.12. */
+    private static function row(string $name, string $tenant = 't1'): array
+    {
+        return ['id' => $name, 'username' => $name, 'tenantId' => $tenant, 'roles' => [], 'status' => 'inactive'];
+    }
+
+    /** Queues GET /tenants, then one GET /tenants/t1/users per list, then the PUT tenant and PUT user of unsuspend. */
+    private function queueUnsuspend(array ...$lists): void
+    {
+        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]));
+        foreach ($lists as $rows) {
+            $this->adminT->queue(200, self::ok($rows));
+        }
+        $this->adminT->queue(200, self::ok())->queue(200, self::ok());
+    }
+
     public function testStoredUserWinsOverHostbillUsername(): void
     {
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(404, ['error' => 'User not found'])                                        // GET /users/hb-1
-            ->queue(200, self::ok(['tenantId' => 't1']))                                       // GET /users/jdoe (tenant verified)
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('jdoe')], [self::row('jdoe')]);   // hb-1 absent, then jdoe verified
         $this->manager(new ClientProfile(hostbillUser: 'autre1', storedUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/jdoe'], $this->userPuts());
         self::assertSame(0, $this->adminT->remaining());
@@ -186,18 +201,15 @@ final class ServiceManagerClientTest extends TestCase
     public function testLegacyUserWinsOverStoredUser(): void
     {
         // option1 pre-filled by HostBill with its identifier, service created earlier with hb-<sid>: no renaming.
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(200, self::ok(['tenantId' => 't1', 'roles' => [], 'status' => 'active']))
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('hb-1'), self::row('jdoe')], [self::row('hb-1'), self::row('jdoe')]);
         $this->manager(new ClientProfile(hostbillUser: 'jdoe', storedUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/hb-1'], $this->userPuts());
+        self::assertSame(0, $this->adminT->remaining());
     }
 
     public function testStoredLegacyNameNeedsNoLookup(): void
     {
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(200, self::ok(['tenantId' => 't1']))                                       // only the tenant verification
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('hb-1')]);                       // only the tenant verification
         $this->manager(new ClientProfile(hostbillUser: 'jdoe', storedUser: 'hb-1'))->unsuspend('1', []);
         self::assertSame(['/users/hb-1'], $this->userPuts());
         self::assertSame(0, $this->adminT->remaining());
@@ -205,9 +217,7 @@ final class ServiceManagerClientTest extends TestCase
 
     public function testLegacyUserInServiceTenantIsKept(): void
     {
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(200, self::ok(['tenantId' => 't1', 'roles' => [], 'status' => 'active']))     // GET /users/hb-1
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('hb-1')], [self::row('hb-1')]);   // legacy name found, then read for its status
         $this->manager(new ClientProfile(hostbillUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/hb-1'], $this->userPuts());
         self::assertSame(0, $this->adminT->remaining());
@@ -215,28 +225,24 @@ final class ServiceManagerClientTest extends TestCase
 
     public function testHostbillUsernameIsUsedWhenNoLegacyUser(): void
     {
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(404, ['error' => 'User not found'])                                        // GET /users/hb-1
-            ->queue(200, self::ok(['tenantId' => 't1']))                                       // GET /users/jdoe (tenant verified)
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('jdoe')], [self::row('jdoe')]);
         $this->manager(new ClientProfile(hostbillUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/jdoe'], $this->userPuts());
+        self::assertSame(0, $this->adminT->remaining());
     }
 
     public function testLegacyNameInAnotherTenantDoesNotCount(): void
     {
-        $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-            ->queue(200, self::ok(['tenantId' => 'autre', 'roles' => [], 'status' => 'active']))
-            ->queue(200, self::ok(['tenantId' => 't1']))                                       // GET /users/jdoe (tenant verified)
-            ->queue(200, self::ok())->queue(200, self::ok());
+        $this->queueUnsuspend([self::row('hb-1', 'autre'), self::row('jdoe')], [self::row('jdoe')]);
         $this->manager(new ClientProfile(hostbillUser: 'jdoe'))->unsuspend('1', []);
         self::assertSame(['/users/jdoe'], $this->userPuts());
+        self::assertSame(0, $this->adminT->remaining());
     }
 
     /** @return iterable<string,array{string}> */
     public static function clientUserOps(): iterable
     {
-        foreach (['unsuspend', 'listKeys', 'deleteAllKeys'] as $op) {
+        foreach (['listKeys', 'deleteAllKeys'] as $op) {
             yield $op => [$op];
         }
     }
@@ -246,19 +252,18 @@ final class ServiceManagerClientTest extends TestCase
     public function testOpsRefuseClientUserOfAnotherTenant(string $op): void
     {
         foreach ([
-            'nom HostBill' => [new ClientProfile(hostbillUser: 'jdoe'), [404, ['error' => 'User not found']]],  // hb-1 absent
-            'nom hb-<sid>' => [new ClientProfile(hostbillUser: 'hb-7'), null],
-        ] as $label => [$profile, $legacyLookup]) {
+            'HostBill name' => [new ClientProfile(hostbillUser: 'jdoe'), 'jdoe', 2],   // hb-1 looked up first
+            'hb-<sid> name' => [new ClientProfile(hostbillUser: 'hb-7'), 'hb-1', 1],
+        ] as $label => [$profile, $resolved, $tenantReads]) {
             $this->setUp();
             $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]));
-            if ($legacyLookup !== null) {
-                $this->adminT->queue(...$legacyLookup);
+            for ($i = 0; $i < $tenantReads; $i++) {
+                $this->adminT->queue(200, self::ok([]));                                       // GET /tenants/t1/users
             }
-            $this->adminT->queue(200, self::ok(['tenantId' => 'autre', 'roles' => [], 'status' => 'active']));   // GET resolved user
+            $this->adminT->queue(200, self::ok([self::row($resolved, 'autre')]));             // GET /users
             try {
                 $m = $this->manager($profile);
                 match ($op) {
-                    'unsuspend' => $m->unsuspend('1', []),
                     'listKeys' => $m->listKeys('1'),
                     'deleteAllKeys' => $m->deleteAllKeys('1'),
                 };
@@ -277,11 +282,10 @@ final class ServiceManagerClientTest extends TestCase
     {
         foreach (['Jean.Dupont@example.com', 'hb-7', ''] as $name) {
             $this->setUp();
-            $this->adminT->queue(200, self::ok([$this->tenantRow(DesiredState::fromOptions([], $this->c))]))
-                ->queue(200, self::ok(['tenantId' => 't1']))                                   // GET /users/hb-1 (tenant verified)
-                ->queue(200, self::ok())->queue(200, self::ok());
+            $this->queueUnsuspend([self::row('hb-1')]);                   // only the tenant verification
             $this->manager(new ClientProfile(hostbillUser: $name, storedUser: 'X Y'))->unsuspend('1', []);
             self::assertSame(['/users/hb-1'], $this->userPuts(), $name);
+            self::assertSame(0, $this->adminT->remaining(), $name);
         }
     }
 
@@ -290,8 +294,9 @@ final class ServiceManagerClientTest extends TestCase
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(404, ['error' => 'User not found'])                                           // GET /users/hb-1 (old name)
-            ->queue(404, ['error' => 'User not found']);                                          // GET /users/jdoe
+            ->queue(200, self::ok([]))                                                            // tenant users: no hb-1
+            ->queue(200, self::ok([]))                                                            // tenant users: no jdoe
+            ->queue(200, self::ok([]));                                                           // GET /users: jdoe free
         $this->queueRoles();
         $this->adminT->queue(201, self::ok())                                                     // POST /users
             ->queue(200, self::ok([]));                                                           // GET /buckets
@@ -306,9 +311,10 @@ final class ServiceManagerClientTest extends TestCase
     {
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
-            ->queue(200, self::ok($this->tenantRow($s)));
-        $this->adminT->queue(404, ['error' => 'User not found'])                                  // hb-1
-            ->queue(200, self::ok(['tenantId' => 'autre', 'roles' => [], 'status' => 'active'])); // jdoe elsewhere
+            ->queue(200, self::ok($this->tenantRow($s)))
+            ->queue(200, self::ok([]))                                                            // tenant users: no hb-1
+            ->queue(200, self::ok([]))                                                            // tenant users: no jdoe
+            ->queue(200, self::ok([self::row('jdoe', 'autre')]));                                 // jdoe elsewhere
         try {
             $this->manager(new ClientProfile(hostbillUser: 'jdoe'))->sync('1', $s);
             self::fail('exception expected');
@@ -326,7 +332,8 @@ final class ServiceManagerClientTest extends TestCase
         $s = DesiredState::fromOptions([], $this->c);
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(404, ['error' => 'User not found']);                                          // GET /users/hb-1
+            ->queue(200, self::ok([]))                                                            // GET /tenants/t1/users
+            ->queue(200, self::ok([]));                                                           // GET /users
         $this->queueRoles();
         foreach ($posts as [$status, $body]) {
             $this->adminT->queue($status, $body);

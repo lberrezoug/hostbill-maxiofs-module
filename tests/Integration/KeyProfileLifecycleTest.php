@@ -16,9 +16,9 @@ use Tests\Support\LabEnv;
 
 /**
  * Key profile on the LAB, tenant hbtest-<sid>: Archive (GOVERNANCE:1) and Veeam (APP) services.
- * Create (description, suffixed displayed name, single bucket, kept key) → console login accepted in Archive, refused in Veeam → S3 with the key:
+ * Create (description, suffixed displayed name, single bucket, kept key) -> console login accepted in Archive, refused in Veeam -> S3 with the key:
  * objects allowed; bucket creation/deletion, Object Lock configuration and GOVERNANCE bypass refused; object retention
- * refused in Archive, accepted in Veeam; Legal Hold accepted in both → regenerateKey → forced termination (retention and Legal Hold
+ * refused in Archive, accepted in Veeam; Legal Hold accepted in both -> regenerateKey -> forced termination (retention and Legal Hold
  * included). Never COMPLIANCE; GOVERNANCE retentions under one day.
  */
 final class KeyProfileLifecycleTest extends TestCase
@@ -55,14 +55,14 @@ final class KeyProfileLifecycleTest extends TestCase
             self::assertSame("Labo Test - $suffix", $tenant['display_name'] ?? null);
             self::assertSame("HostBill service $sid", $tenant['description'] ?? null);
             self::assertSame([1, 1], [(int) ($tenant['max_buckets'] ?? 0), (int) ($tenant['max_access_keys'] ?? 0)]);
-            $u = $admin->request('GET', '/users/' . rawurlencode($r['user']));
+            $u = $admin->request('GET', '/users/' . rawurlencode((string) LabEnv::userId($r['user'])));
             self::assertSame("labo+$sid@lab.invalid", $u['email'] ?? null);
             $key = $m->ensureKey($sid, null, false);
             self::assertNotNull($key);
             [$ak, $sk] = [$key['accessKey'], $key['secretKey']];
 
             // Console: Archive (GOVERNANCE default) has console:Access and the password given at creation works; Veeam (APP)
-            // has none, even with a known password set by the admin for this test (console_api.go:830-833 → 403).
+            // has none, even with a known password set by the admin for this test (console_api.go:830-833 -> 403).
             if ($retention) {
                 $m->changePassword($sid, $pw);
                 self::assertSame(MaxiofsError::ACCESS_DENIED, LabEnv::loginRefusal($r['user'], $pw), 'connexion console APP');
@@ -116,8 +116,15 @@ final class KeyProfileLifecycleTest extends TestCase
                 'old key');
             self::assertSame(200, LabEnv::waitStatus(
                 fn () => LabEnv::s3($new['accessKey'], $new['secretKey'], 'GET', "/$bucket/a.txt")[0], 200), 'new key');
+            // Legal Hold still ON: MaxIOFS refuses the termination, nothing is deleted.
+            $refused = $m->terminate($sid);
+            self::assertFalse($refused['deleted']);
+            self::assertStringStartsWith('Nothing was deleted and the tenant is suspended', $refused['report']);
+            $m->unsuspend($sid, []);
+            self::assertSame(200, LabEnv::waitStatus(fn () => LabEnv::s3($new['accessKey'], $new['secretKey'], 'PUT', "/$bucket/a.txt",
+                ['legal-hold' => ''], [], '<LegalHold' . self::NS . '><Status>OFF</Status></LegalHold>')[0], 200), 'legal hold OFF');
         } finally {
-            // Always cleaned up: forced deletion, objects under retention and Legal Hold included.
+            // Always cleaned up: forced deletion, objects under GOVERNANCE retention included.
             $terminated = $m->terminate($sid);
         }
 

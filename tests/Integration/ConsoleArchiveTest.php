@@ -12,9 +12,9 @@ require_once __DIR__ . '/../../includes/modules/Hosting/maxiofs/class.maxiofs.ph
 
 /**
  * Archive service (credentials profile, GOVERNANCE:1) through the HostBill adapter, on the LAB, tenant hbtest-<client>-<sid>.
- * Create keeps the console password (option2) and the key (option5/option7) → the customer logs in to the console with that
- * password and deletes their own S3 key (the console allows it) → S3 refuses the old key → "Regenerate key"
- * (adminRegenerateKey) → the new key works in S3 and is what the adapter stores. Terminate in finally.
+ * Create keeps the console password (option2) and the key (option5/option7) -> the customer logs in to the console with that
+ * password and deletes their own S3 key (the console allows it) -> S3 refuses the old key -> "Regenerate key"
+ * (adminRegenerateKey) -> the new key works in S3 and is what the adapter stores. Terminate in finally.
  */
 final class ConsoleArchiveTest extends TestCase
 {
@@ -70,14 +70,14 @@ final class ConsoleArchiveTest extends TestCase
 
             // The customer logs in to the console with the stored password and deletes their own key.
             $token = LabEnv::consoleToken($user, $pw);
-            [$st, $body] = LabEnv::consoleCall($token, 'GET', '/users/' . rawurlencode($user) . '/access-keys');
+            [$st, $body] = LabEnv::consoleCall($token, 'GET', '/users/' . rawurlencode((string) LabEnv::userId($user)) . '/access-keys');
             self::assertSame(200, $st);
             $list = json_decode($body, true);
             $keys = $list['data'] ?? $list;
             self::assertCount(1, $keys);
             $id = (string) ($keys[0]['id'] ?? $keys[0]['accessKey'] ?? '');
             self::assertTrue($ak === $id, 'listed key is not the stored key');
-            [$st] = LabEnv::consoleCall($token, 'DELETE', '/users/' . rawurlencode($user) . '/access-keys/' . rawurlencode($id));
+            [$st] = LabEnv::consoleCall($token, 'DELETE', '/users/' . rawurlencode((string) LabEnv::userId($user)) . '/access-keys/' . rawurlencode($id));
             self::assertSame(200, $st, 'own key deleted through the console');
             self::assertSame(403, LabEnv::waitStatus(fn () => LabEnv::s3($ak, $sk, 'GET', "/$bucket")[0], 403), 'old key refused');
 
@@ -95,7 +95,7 @@ final class ConsoleArchiveTest extends TestCase
             self::assertTrue(hash_equals($pw, $m->detail('option2')), 'console password changed');
             self::assertNotSame('', LabEnv::consoleToken($user, $pw));
             // The customer sees exactly one key, the new one.
-            [$st, $body] = LabEnv::consoleCall(LabEnv::consoleToken($user, $pw), 'GET', '/users/' . rawurlencode($user) . '/access-keys');
+            [$st, $body] = LabEnv::consoleCall(LabEnv::consoleToken($user, $pw), 'GET', '/users/' . rawurlencode((string) LabEnv::userId($user)) . '/access-keys');
             self::assertSame(200, $st);
             $l = json_decode($body, true);
             $ids = array_map(static fn ($k) => (string) ($k['id'] ?? $k['accessKey'] ?? ''), $l['data'] ?? $l);

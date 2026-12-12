@@ -4,7 +4,7 @@
 
 **Sell and automate S3-compatible object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).**
 
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-blue)](../../releases)
+[![Version 2.5.0](https://img.shields.io/badge/version-2.5.0-blue)](../../releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white)
 ![HostBill](https://img.shields.io/badge/HostBill-Hosting%20module-0a66c2)
@@ -25,6 +25,7 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [How it works](#how-it-works)
+- [Upgrading from 1.0.0](#upgrading-from-100)
 - [Client area translation](#client-area-translation)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
@@ -50,7 +51,7 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 |---|---|
 | HostBill | Tested with build 2026-11-10 |
 | PHP | 8.3, with the `curl` extension |
-| MaxIOFS | 1.11.0 |
+| MaxIOFS | 1.12.0 or later |
 
 The HostBill server must reach the MaxIOFS console API, and the log folder (default `/home/hostbill/templates_c/`) must be writable by HostBill.
 
@@ -116,6 +117,8 @@ Click **Test Connection**. The test logs in, checks that the account is a global
 | NameSuffix | Appended to the company name in the tenant display name, e.g. `S3 Storage` | empty |
 | TenantDescription | Tenant description; accepts `{client_id}`, `{service_id}`, `{company}` | `HostBill service {service_id}` |
 | Unit | Bytes per storage unit: `1000000000` (GB) or `1073741824` (GiB) | `1000000000` |
+| RoleAdd | Actions added to the default role of the profile, separated by commas | empty |
+| RoleRemove | Actions removed from the default role of the profile, separated by commas | empty |
 | LogFile | Absolute path ending in `.log` | `/home/hostbill/templates_c/maxiofs.log` |
 
 ### 4. Configurable options (Components → Forms)
@@ -196,6 +199,17 @@ Each client user holds exactly one global role; synchronisation repairs it.
 
 Never granted: bucket policies, ACL changes, public access settings, website hosting, replication, access logging changes, IAM. The native MaxIOFS `tenant-admin` role is never used.
 
+**Adjusting a role per product.** `RoleAdd` and `RoleRemove` change the default role of the product's profile. A product with an adjustment gets its own role, `<prefix>-<role>-<8 hex characters>`, named after its final list of actions; products adjusted alike share it. Wildcards, `iam:`, `sts:` and `maxiofs:SuperAdmin` are refused. For example, a self-service offer without Object Lock:
+
+```
+RoleRemove: s3:PutBucketObjectLockConfiguration, s3:PutObjectRetention, s3:PutObjectLegalHold, s3:BypassGovernanceRetention
+```
+
+The client can then neither create an Object Lock bucket nor turn Object Lock on for an existing one, so nothing can block the termination of the service.
+
+> [!NOTE]
+> MaxIOFS 1.12 creates buckets with ACLs disabled and asks `s3:PutBucketAcl` for a canned ACL sent at creation, even `private`. Clients whose tools send `x-amz-acl` when creating a bucket get `AccessDenied` with the default `console` role.
+
 ### Plan changes and synchronisation
 
 *Change Package*, the admin **Synchronize** button and the HostBill cron all apply the same target state: quotas, display name, description and roles. A user role modified by hand is repaired, and a deleted client user is recreated.
@@ -217,16 +231,27 @@ If the client changes their password in the console, HostBill still shows the ol
 
 ### Suspension
 
-*Suspend* disables every user of the tenant, then the tenant itself: S3 and console access are refused. *Unsuspend* reactivates the tenant and only the users the module disabled.
+*Suspend* sets the tenant inactive: every user of the tenant is refused (console, access keys, presigned URLs, share links), including the users the client created. No user is changed. *Unsuspend* reactivates the tenant.
 
 ### Termination
 
 *Terminate* is the only action that deletes data. It suspends the tenant, then deletes it with all its buckets, objects, users and keys, and clears the stored credentials.
 
-MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module reports the reason. Objects under GOVERNANCE retention are deleted.
+MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module says so. To delete the service anyway, unsuspend it, have the legal holds lifted (by the client, or with the client's credentials), then run *Terminate* again; a COMPLIANCE retention can only be waited out. Objects under GOVERNANCE retention are deleted.
 
 > [!CAUTION]
 > Check the content with the client before terminating, and keep automatic termination disabled.
+
+## Upgrading from 1.0.0
+
+1. Install the new files over the old ones and clear the PHP opcache or restart php-fpm.
+2. On each product, remove the `maxiofs_cors` and `maxiofs_versioning` Forms and the `BaseActions` value; add a `maxiofs_bandwidth` Form if you sell bandwidth limits.
+3. Run *Synchronize* on every service: it creates the new roles and moves each client user to its role.
+4. In the MaxIOFS console (**Users**), check that no user still holds `<prefix>-std`, `<prefix>-cors`, `<prefix>-versions`, `<prefix>-credentials` or `<prefix>-retention`: users created by clients are not moved by the module. Give them the new role, then delete the old roles. MaxIOFS deletes a role even when users still hold it, and those users then lose their rights.
+5. Enable the Console Access widget on `credentials` products with a retention, set a console password on their existing services with *Change Password*, and add the `mxs_password_not_set` translation key if you translate the widgets.
+6. Run *Test Connection*: it checks that MaxIOFS is 1.12.0 or later.
+
+Upgrade MaxIOFS to 1.12.0 first, then this module, and do not run HostBill actions on MaxIOFS services in between: earlier versions of the module cannot create, suspend or terminate services on MaxIOFS 1.12.
 
 ## Client area translation
 
@@ -293,6 +318,25 @@ AI-assisted code deserves the same scrutiny as any third-party code: read it, an
 ## Contributing
 
 Bug reports and pull requests are welcome. When reporting a problem, include the HostBill build, the MaxIOFS version and the relevant lines of the module log (secrets are already masked, but check before posting).
+
+### Running the tests
+
+PHP and Composer run in Docker; nothing is installed on the host.
+
+```bash
+bin/composer install
+bin/php vendor/bin/phpunit --testsuite unit
+```
+
+Integration tests and the permission matrix need a local MaxIOFS lab. Never point them at a production cluster.
+
+```bash
+cd lab && docker compose up -d && python3 -I bootstrap.py && cd ..
+bin/php vendor/bin/phpunit --testsuite integration
+bin/php-docker tests/lab-matrix.php
+```
+
+`MAXIOFS_IMAGE` picks the MaxIOFS version of the lab; `LAB_CONSOLE`, `LAB_S3` and `LAB_SECRET_FILE` point the tests at another lab.
 
 ## License
 

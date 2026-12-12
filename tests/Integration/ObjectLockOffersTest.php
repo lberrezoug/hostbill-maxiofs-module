@@ -92,8 +92,14 @@ final class ObjectLockOffersTest extends TestCase
             self::assertContains($st, [200, 204], 'delete-bucket-lifecycle : ' . LabEnv::s3Error($body));
             self::assertSame(404, LabEnv::s3($ak, $sk, 'GET', "/$bucket", ['lifecycle' => ''])[0], 'rule deleted');
 
-            // Legal Hold back ON before Terminate: the forced deletion must still remove everything.
-            self::assertSame(200, $hold('ON')[0], 'legal hold ON avant Terminate');
+            // Legal Hold back ON: MaxIOFS refuses the termination and the tenant stays suspended.
+            self::assertSame(200, $hold('ON')[0], 'legal hold ON before Terminate');
+            $refused = $m->terminate($sid);
+            self::assertFalse($refused['deleted']);
+            self::assertStringStartsWith('Nothing was deleted and the tenant is suspended', $refused['report']);
+            // The procedure: reactivate, the customer lifts the hold, terminate again.
+            $m->unsuspend($sid, []);
+            self::assertSame(200, LabEnv::waitStatus(fn () => $hold('OFF')[0], 200), 'legal hold OFF after reactivation');
         } finally {
             // Always cleaned up; a termination failure must not hide the original test error.
             try {
@@ -102,7 +108,7 @@ final class ObjectLockOffersTest extends TestCase
                 $failure = $e;
             }
         }
-        self::assertNull($failure ?? null, 'terminate : ' . ($failure?->getMessage() ?? ''));
+        self::assertNull($failure ?? null, 'terminate: ' . ($failure?->getMessage() ?? ''));
         self::assertTrue($terminated['deleted'], $terminated['report']);
         self::assertNull($m->findTenant($sid));
     }

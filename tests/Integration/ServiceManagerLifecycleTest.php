@@ -12,9 +12,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\LabEnv;
 
 /**
- * Full v2 cycle on the LAB (tenant hbtest-<client id>-<sid>): provision GOVERNANCE:1 → customer console access → key created
- * by the customer → S3 upload → ChangePackage → password → suspension (including a 2nd customer user)
- * → reactivation → forced termination (object under GOVERNANCE retention included).
+ * Full v2 cycle on the LAB (tenant hbtest-<client id>-<sid>): provision GOVERNANCE:1 -> customer console access -> key created
+ * by the customer -> S3 upload -> ChangePackage -> password -> suspension (including a 2nd customer user)
+ * -> reactivation -> forced termination (object under GOVERNANCE retention included).
  */
 final class ServiceManagerLifecycleTest extends TestCase
 {
@@ -46,7 +46,7 @@ final class ServiceManagerLifecycleTest extends TestCase
             $me = $client->request('GET', '/auth/me');
             self::assertSame($user, $me['username']);
             self::assertSame([Roles::name($c, Roles::CONSOLE)], $me['roles']);
-            $k = $client->request('POST', '/users/' . rawurlencode($user) . '/access-keys');
+            $k = $client->request('POST', '/users/' . rawurlencode((string) LabEnv::userId($user)) . '/access-keys');
             $ak = (string) ($k['accessKey'] ?? $k['access_key'] ?? $k['id'] ?? '');
             $sk = (string) ($k['secretKey'] ?? $k['secret_key'] ?? '');
             self::assertNotSame('', $ak);
@@ -59,7 +59,7 @@ final class ServiceManagerLifecycleTest extends TestCase
             // ChangePackage: options added, the single console role is kept.
             $m->sync($sid, DesiredState::fromOptions(['storage' => '1', 'buckets' => '3', 'keys' => '2',
                 'objectlock' => 'GOVERNANCE:1'], $c));
-            $roles = $admin->request('GET', '/users/' . rawurlencode($user))['roles'];
+            $roles = $admin->request('GET', '/users/' . rawurlencode((string) LabEnv::userId($user)))['roles'];
             sort($roles);
             self::assertSame(['hbtest-console'], $roles);
 
@@ -76,21 +76,19 @@ final class ServiceManagerLifecycleTest extends TestCase
                 'email' => "$second@lab.invalid", 'roles' => [Roles::name($c, Roles::CONSOLE)]]);
             LabEnv::console($second, $pw3)->login();
 
-            // Suspension: all active users of the tenant, S3 refused, login refused.
-            $off = $m->suspend($sid);
-            sort($off);
-            $want = [$user, $second];
-            sort($want);
-            self::assertSame($want, $off);
+            // Suspension through the tenant: both administrators of the tenant lose S3 and console access.
+            $m->suspend($sid);
+            self::assertSame(['active', 'active'], array_column(LabEnv::adminClient()->request('GET', '/tenants/' . $r['tenantId'] . '/users'), 'status'),
+                'no user is changed');
             self::assertSame(403, LabEnv::waitStatus(fn () => LabEnv::s3($ak, $sk, 'GET', "/$bucket/a.txt")[0], 403),
                 'S3 after suspension');
             foreach ([[$user, $pw2], [$second, $pw3]] as [$u, $p]) {
                 self::assertContains(LabEnv::loginRefusal($u, $p), [MaxiofsError::AUTH, MaxiofsError::ACCESS_DENIED],
-                    "login de $u pendant la suspension");
+                    "login of $u during the suspension");
             }
 
-            // Reactivation of the users disabled by the suspension.
-            $m->unsuspend($sid, $off);
+            // Reactivation: the tenant only.
+            $m->unsuspend($sid, []);
             self::assertSame(200, LabEnv::waitStatus(fn () => LabEnv::s3($ak, $sk, 'GET', "/$bucket/a.txt")[0], 200),
                 'S3 after reactivation');
             LabEnv::console($user, $pw2)->login();
@@ -105,12 +103,7 @@ final class ServiceManagerLifecycleTest extends TestCase
         $all = $admin->request('GET', '/buckets');
         self::assertNotContains($bucket, array_column(array_filter($all['buckets'] ?? $all, 'is_array'), 'name'));
         foreach ([$user, $second] as $u) {
-            try {
-                $admin->request('GET', '/users/' . rawurlencode((string) $u));
-                self::fail("user $u still present after termination");
-            } catch (MaxiofsError $e) {
-                self::assertSame(MaxiofsError::NOT_FOUND, $e->type);
-            }
+            self::assertNull(LabEnv::userId((string) $u), "user $u still present after termination");
         }
     }
 }

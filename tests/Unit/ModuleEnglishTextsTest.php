@@ -94,7 +94,7 @@ final class ModuleEnglishTextsTest extends TestCase
             MaxiofsError::NETWORK => 'MaxIOFS unreachable',
         ];
         foreach ($expected as $type => $prefix) {
-            $this->assertSame($prefix . ' — boom', (new MaxiofsError($type, 'boom'))->userMessage());
+            $this->assertSame($prefix . ': boom', (new MaxiofsError($type, 'boom'))->userMessage());
         }
     }
 }

@@ -72,7 +72,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
 
     private static function user(array $roles): array
     {
-        return ['tenantId' => 't1', 'roles' => $roles, 'status' => 'active'];
+        return ['id' => 'hb-42', 'username' => 'hb-42', 'tenantId' => 't1', 'roles' => $roles, 'status' => 'active'];
     }
 
     private static function lockedBucket(string $name, string $mode = 'GOVERNANCE', int $days = 1): array
@@ -127,17 +127,17 @@ final class ServiceManagerKeyProfileTest extends TestCase
             : self::lockedBucket('1201-archive');
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants: absent
             ->queue(200, self::ok([]))                                           // GET /buckets: free name
-            ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])                 // GET /users/hb-42
+        $this->adminT->queue(200, self::ok([]))                                  // GET /tenants/t1/users: absent
+            ->queue(200, self::ok([]))                                           // GET /users: name free
             ->queue(201, self::ok())                                             // POST /users
             ->queue(200, self::ok([]))                                           // GET /buckets
             ->queue(201, self::ok())                                             // POST /buckets
             // sync
             ->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user($roles)))
-            ->queue(200, self::ok([$bucket]));
+            ->queue(200, self::ok([$bucket]));                                   // the created user is known: not read again
         $r = $m->provision(self::SID, $s, '1201-archive', self::PARAM_PASSWORD);
         self::assertSame(0, $this->adminT->remaining());
         return $r;
@@ -149,10 +149,10 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $r = $this->provisionNew($s, ['hb-credentials-archive'], $this->manager());
         self::assertSame(['tenantId' => 't1', 'user' => 'hb-42', 'bucket' => '1201-archive', 'created' => true], $r);
         self::assertSame([
-            'GET /tenants', 'GET /buckets', 'POST /tenants',
+            'GET /tenants', 'GET /buckets', 'GET /users', 'POST /tenants',
             'POST /iam/roles', 'POST /iam/roles', 'POST /iam/roles',
-            'GET /users/hb-42', 'POST /users', 'GET /buckets', 'POST /buckets',
-            'GET /tenants', 'GET /tenants/t1', 'GET /users/hb-42', 'GET /buckets',
+            'GET /tenants/t1/users', 'GET /users', 'POST /users', 'GET /buckets', 'POST /buckets',
+            'GET /tenants', 'GET /tenants/t1', 'GET /buckets',
         ], $this->calls());
         $tenant = $this->find('POST', '/tenants')[0]['body'];
         self::assertSame('hb-1201-42', $tenant['name']);
@@ -196,9 +196,9 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))
             ->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(409, ['error' => 'the email belongs to another user']);
         try {
             $this->manager()->provision(self::SID, $s, '1201-archive', '');
@@ -216,13 +216,12 @@ final class ServiceManagerKeyProfileTest extends TestCase
     {
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))                                  // GET /tenants: absent
-            ->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));                        // POST /tenants
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(201, self::ok())
             ->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])))
             ->queue(200, self::ok([]));                                          // GET /buckets: none
         $r = $this->manager()->provision(self::SID, $s, null, '');
         self::assertNull($r['bucket']);
@@ -238,10 +237,10 @@ final class ServiceManagerKeyProfileTest extends TestCase
             ->queue(200, self::ok($this->tenantRow($s, 1)))                      // quota safeguard
             ->queue(200, self::ok([$b]));                                        // tenant buckets: already has its bucket
         $this->queueRoles();
-        $this->adminT->queue(200, self::ok(self::user(['hb-credentials-archive'])))
+        $this->adminT->queue(200, self::ok([self::user(['hb-credentials-archive'])]))
             ->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])))
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]))
             ->queue(200, self::ok([$b]));
         $r = $this->manager()->provision(self::SID, $s, null, '');
         self::assertFalse($r['created']);
@@ -258,10 +257,10 @@ final class ServiceManagerKeyProfileTest extends TestCase
             ->queue(200, self::ok($this->tenantRow($s, 1)))                      // quota safeguard
             ->queue(200, self::ok($buckets));                                    // tenant buckets
         $this->queueRoles();
-        $this->adminT->queue(200, self::ok(self::user(['hb-credentials-archive'])))
+        $this->adminT->queue(200, self::ok([self::user(['hb-credentials-archive'])]))
             ->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])))
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]))
             ->queue(200, self::ok($buckets));
         $r = $this->manager()->provision(self::SID, $s, $requested, '');
         self::assertSame([], $this->find('POST', '/buckets'));
@@ -288,9 +287,9 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([]))
             ->queue(200, self::ok([]))
-            ->queue(201, self::ok($this->tenantRow($s)));
+            ->queue(200, self::ok([]))->queue(201, self::ok($this->tenantRow($s)));
         $this->queueRoles();
-        $this->adminT->queue(404, ['error' => 'User not found'])
+        $this->adminT->queue(200, self::ok([]))->queue(200, self::ok([]))
             ->queue(409, ['error' => 'the email belongs to another user']);
         try {
             $this->manager(new ClientProfile(displayName: 'Example'))->provision(self::SID, $s, '1201-archive', '');
@@ -311,7 +310,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]));                                 // GET /buckets: none
         $alerts = $this->manager()->sync(self::SID, $s);
@@ -325,7 +324,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
     {
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok($buckets));
         return $this->manager()->sync(self::SID, $s);
@@ -358,7 +357,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $stale = ['max_bandwidth_bytes_per_sec' => 0] + $this->tenantRow($s);
         $this->adminT->queue(200, self::ok([$stale]))
             ->queue(200, self::ok($stale))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])))   // GET user
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]))   // GET user
             ->queue(200, self::ok());                                        // PUT tenant
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([self::lockedBucket('b1')]));
@@ -372,7 +371,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState(bandwidth: '100');
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([self::lockedBucket('b1')]));
         $this->manager()->sync(self::SID, $s);
@@ -384,7 +383,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([$this->tenantRow($s)]))
             ->queue(200, self::ok($this->tenantRow($s)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([]));
         $this->manager()->sync(self::SID, $s);
@@ -397,7 +396,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         // Existing bucket without Object Lock: a console service would get a managed "-lock" bucket.
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
         $this->queueRoles();
         $this->adminT->queue(200, self::ok([['name' => '1201-archive', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => false]]]));
         $this->manager()->sync(self::SID, $s);
@@ -410,7 +409,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(404, ['error' => 'User not found']);
+            ->queue(200, self::ok([]))->queue(200, self::ok([]));
         $this->queueRoles();
         $this->adminT->queue(201, self::ok())
             ->queue(200, self::ok([self::lockedBucket('1201-archive')]));
@@ -427,7 +426,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState();
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(404, ['error' => 'User not found']);
+            ->queue(200, self::ok([]))->queue(200, self::ok([]));
         $this->queueRoles();
         $this->adminT->queue(201, self::ok())
             ->queue(200, self::ok([self::lockedBucket('1201-archive')]));
@@ -442,7 +441,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = $this->keyState('APP');
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(404, ['error' => 'User not found']);
+            ->queue(200, self::ok([]))->queue(200, self::ok([]));
         $this->queueRoles();
         $this->adminT->queue(201, self::ok())
             ->queue(200, self::ok([['name' => '1201-archive', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true]]]));
@@ -465,6 +464,8 @@ final class ServiceManagerKeyProfileTest extends TestCase
         yield 'old retention to console' => ['console', ['hb-credentials', 'hb-retention']];
         yield 'old std to key' => ['credentials', ['hb-std']];
         yield 'old std cors versions to key' => ['credentials', ['hb-cors', 'hb-std', 'hb-versions']];
+        yield 'adjusted console to key' => ['credentials', ['hb-console-1a2b3c4d']];
+        yield 'adjusted archive to console' => ['console', ['hb-credentials-archive-0f0f0f0f']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('profileChanges')]
@@ -475,7 +476,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $row = $this->tenantRow($s, 1, 'Former name', 'ancienne');
         $this->adminT->queue(200, self::ok([$row]))
             ->queue(200, self::ok($row))
-            ->queue(200, self::ok(self::user($roles)));
+            ->queue(200, self::ok([self::user($roles)]));
         try {
             $this->manager()->sync(self::SID, $s);
             self::fail('exception expected');
@@ -483,7 +484,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
             self::assertSame('Changing between the console and credentials profiles is not supported: a profile change is a new service', $e->getMessage());
         }
         self::assertSame([], $this->writes());
-        self::assertSame(['GET /tenants', 'GET /tenants/t1', 'GET /users/hb-42'], $this->calls());
+        self::assertSame(['GET /tenants', 'GET /tenants/t1', 'GET /tenants/t1/users'], $this->calls());
         self::assertSame(0, $this->adminT->remaining());
     }
 
@@ -495,7 +496,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
             ->queue(200, self::ok($this->tenantRow($s, 1)))
             ->queue(200, self::ok([$b]));
         $this->queueRoles();
-        $this->adminT->queue(200, self::ok(self::user(['hb-console'])));
+        $this->adminT->queue(200, self::ok([self::user(['hb-console'])]));
         $this->expectException(\InvalidArgumentException::class);
         try {
             $this->manager()->provision(self::SID, $s, null, '');
@@ -509,7 +510,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = DesiredState::fromOptions(['profile' => 'credentials', 'objectlock' => 'APP'], $this->c);
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));                      // archive role instead of app: repaired
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));                      // archive role instead of app: repaired
         $this->queueRoles();
         $this->adminT->queue(200, self::ok())
             ->queue(200, self::ok([['name' => '1201-archive', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true]]]));
@@ -523,7 +524,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
         $s = DesiredState::fromOptions(['profile' => 'credentials', 'objectlock' => 'APP'], $this->c);
         $this->adminT->queue(200, self::ok([$this->tenantRow($s, 1)]))
             ->queue(200, self::ok($this->tenantRow($s, 1)))
-            ->queue(200, self::ok(self::user(['hb-credentials', 'hb-retention'])));                      // roles of a previous module version: replaced
+            ->queue(200, self::ok([self::user(['hb-credentials', 'hb-retention'])]));                      // roles of a previous module version: replaced
         $this->queueRoles();
         $this->adminT->queue(200, self::ok())
             ->queue(200, self::ok([['name' => '1201-archive', 'tenant_id' => 't1', 'objectLock' => ['objectLockEnabled' => true]]]));
@@ -538,7 +539,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
     private function queueKeyUser(): void
     {
         $this->adminT->queue(200, self::ok([$this->tenantRow($this->keyState(), 1)]))
-            ->queue(200, self::ok(self::user(['hb-credentials-archive'])));
+            ->queue(200, self::ok([self::user(['hb-credentials-archive'])]));
     }
 
     private static function created(string $id = 'AK2'): array
@@ -553,7 +554,7 @@ final class ServiceManagerKeyProfileTest extends TestCase
             ->queue(201, self::created());
         $r = $this->manager()->ensureKey(self::SID, null, false);
         self::assertSame(['accessKey' => 'AK2', 'secretKey' => self::SECRET], $r);
-        self::assertSame(['GET /tenants', 'GET /users/hb-42', 'GET /users/hb-42/access-keys', 'POST /users/hb-42/access-keys'],
+        self::assertSame(['GET /tenants', 'GET /tenants/t1/users', 'GET /users/hb-42/access-keys', 'POST /users/hb-42/access-keys'],
             $this->calls());
         self::assertStringNotContainsString(self::SECRET, $this->logText());
         self::assertContains(['key.created', ['service' => '42', 'accessKey' => 'AK2']], $this->logs);
@@ -620,7 +621,8 @@ final class ServiceManagerKeyProfileTest extends TestCase
     public function testEnsureKeyRefusesUserOfAnotherTenant(): void
     {
         $this->adminT->queue(200, self::ok([$this->tenantRow($this->keyState(), 1)]))
-            ->queue(200, self::ok(['tenantId' => 'other', 'roles' => [], 'status' => 'active']));
+            ->queue(200, self::ok([]))                                           // GET /tenants/t1/users: absent
+            ->queue(200, self::ok([['id' => 'u9', 'username' => 'hb-42', 'tenantId' => 'other', 'roles' => [], 'status' => 'active']]));
         try {
             $this->manager()->ensureKey(self::SID, null, false);
             self::fail('exception expected');
