@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec docker run --rm -i -u "$(id -u):$(id -g)" -v "$PWD":/app -w /app \
+  -e COMPOSER_HOME=/tmp/composer composer:2.8 "$@"

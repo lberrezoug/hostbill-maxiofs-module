@@ -6,18 +6,20 @@ namespace Maxiofs;
 /** Target state computed from the final values of the HostBill options. No business rule. */
 final class DesiredState
 {
+    /** Bytes per second in one Mbit/s. */
+    private const MBIT_BYTES = 125_000;
+
     private function __construct(
         public readonly int $storageBytes,
         public readonly int $maxBuckets,
         public readonly int $maxAccessKeys,
-        public readonly bool $cors,
-        public readonly bool $versioning,
+        public readonly int $bandwidthBytesPerSec,
         public readonly LockMode $lock,
         public readonly Profile $profile,
     ) {
     }
 
-    /** @param array<string,string|int|null> $values values by internal key (profile, storage, buckets, keys, cors, versioning, objectlock) */
+    /** @param array<string,string|int|null> $values values by internal key (profile, storage, buckets, keys, bandwidth, objectlock) */
     public static function fromOptions(array $values, Config $c): self
     {
         $get = static function (string $k) use ($values, $c): int {
@@ -47,6 +49,10 @@ final class DesiredState
         if ($storage > intdiv(PHP_INT_MAX, $c->unitBytes)) {
             throw new \InvalidArgumentException('Storage too large');
         }
+        $bandwidth = $get('bandwidth');
+        if ($bandwidth > intdiv(PHP_INT_MAX, self::MBIT_BYTES)) {
+            throw new \InvalidArgumentException('Bandwidth too large');
+        }
         $rawLock = $values['objectlock'] ?? null;
         $lock = LockMode::parse($rawLock === null || trim((string) $rawLock) === '' ? $c->defaults['objectlock'] : $rawLock);
         if (!$profile->isCredentials() && $lock->mode === LockMode::APP) {
@@ -55,13 +61,23 @@ final class DesiredState
         if ($profile->isCredentials() && !$lock->enabled()) {
             throw new \InvalidArgumentException("The credentials profile requires Object Lock to be enabled (N, GOVERNANCE:N, COMPLIANCE:N or APP)");
         }
-        return new self($storage * $c->unitBytes, $buckets, $keys,
-            $get('cors') > 0, $get('versioning') > 0, $lock, $profile);
+        return new self($storage * $c->unitBytes, $buckets, $keys, $bandwidth * self::MBIT_BYTES, $lock, $profile);
     }
 
-    /** @return array{maxStorageBytes:int,maxBuckets:int,maxAccessKeys:int} */
+    /**
+     * Whether the customer user signs in to the web console: console profile, or credentials profile with a default
+     * retention (GOVERNANCE or COMPLIANCE). Object Lock APP never has a console.
+     */
+    public function hasConsole(): bool
+    {
+        return !$this->profile->isCredentials()
+            || in_array($this->lock->mode, [LockMode::GOVERNANCE, LockMode::COMPLIANCE], true);
+    }
+
+    /** @return array{maxStorageBytes:int,maxBuckets:int,maxAccessKeys:int,maxBandwidthBytesPerSec:int} */
     public function quotaPayload(): array
     {
-        return ['maxStorageBytes' => $this->storageBytes, 'maxBuckets' => $this->maxBuckets, 'maxAccessKeys' => $this->maxAccessKeys];
+        return ['maxStorageBytes' => $this->storageBytes, 'maxBuckets' => $this->maxBuckets, 'maxAccessKeys' => $this->maxAccessKeys,
+            'maxBandwidthBytesPerSec' => $this->bandwidthBytesPerSec];
     }
 }

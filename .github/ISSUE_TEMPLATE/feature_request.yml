@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a change or a new feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Need
+      description: What you want to sell or automate, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How the module could support it (options, roles, widgets).
+  - type: input
+    id: maxiofs
+    attributes:
+      label: MaxIOFS version

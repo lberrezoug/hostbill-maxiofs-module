@@ -2,7 +2,6 @@
 /**
  * HostBill provisioning module for MaxIOFS (v2: the customer manages buckets and keys in the MaxIOFS web console).
  * Thin adapter: all the logic is in lib/ (Maxiofs\ServiceManager).
- * HostBill API verified by the probe on 2026-11-15 (POINTS.md, HostBill section).
  */
 require_once __DIR__ . '/lib/autoload.php';
 
@@ -18,14 +17,13 @@ use Maxiofs\Names;
 use Maxiofs\ModuleLogger;
 use Maxiofs\Profile;
 use Maxiofs\Redactor;
-use Maxiofs\OptionCleaner;
 use Maxiofs\ServiceManager;
 
 class maxiofs extends HostingModule
 {
     protected $modname = 'MaxIOFS';
     protected $description = 'MaxIOFS S3 object storage: tenant, quotas, console access, options by role';
-    protected $version = '1.0.0';
+    protected $version = '2.5.0';
 
     /** Admin actions of the service (EasyDCIM form: method => label). */
     protected $commands = [
@@ -54,16 +52,16 @@ class maxiofs extends HostingModule
         'Storage' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_storage', 'description' => 'Storage quota, in the chosen unit (0 = unlimited)'],
         'Buckets' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_buckets', 'description' => 'Maximum number of buckets'],
         'Keys' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_keys', 'description' => 'Maximum number of access keys'],
-        'CORS' => ['value' => '', 'type' => 'check', 'default' => '', 'forms' => 'checkbox', 'variable' => 'maxiofs_cors', 'description' => '1 = allowed, 0 = blocked'],
-        'Versioning' => ['value' => '', 'type' => 'check', 'default' => '', 'forms' => 'checkbox', 'variable' => 'maxiofs_versioning', 'description' => '1 = allowed, 0 = blocked'],
+        'Bandwidth' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_bandwidth', 'description' => 'Mbit/s, 0 = unlimited'],
         'ObjectLock' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_objectlock', 'description' => '0, N, GOVERNANCE:N, COMPLIANCE:N or APP (no default retention, managed by the application)'],
         'BucketName' => ['value' => '', 'type' => 'input', 'default' => '', 'forms' => 'input', 'variable' => 'maxiofs_bucket_name', 'description' => 'Name of the first bucket, entered by the customer at order time (empty = no bucket is created)'],
         'Prefix' => ['value' => 'hb', 'type' => 'input', 'default' => 'hb', 'description' => 'Prefix of the MaxIOFS names'],
         'Unit' => ['value' => '1000000000', 'type' => 'select', 'default' => ['1000000000', '1073741824'], 'description' => 'Bytes per storage unit (10^9 or 2^30)'],
-        'BaseActions' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Base actions, comma-separated (empty = default)'],
         'Profile' => ['value' => 'console', 'type' => 'select', 'default' => ['console', 'credentials'], 'description' => 'console = web console access; credentials = one S3 key kept by the module, no console'],
         'TenantDescription' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Tenant description; variables {client_id}, {service_id}, {company} (empty = HostBill service {service_id})'],
         'NameSuffix' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Suffix of the tenant display name (e.g. S3 Storage)'],
+        'RoleAdd' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Actions added to the default role of the profile, separated by commas (e.g. s3:PutBucketWebsite)'],
+        'RoleRemove' => ['value' => '', 'type' => 'input', 'default' => '', 'description' => 'Actions removed from the default role of the profile, separated by commas (e.g. s3:PutObjectRetention)'],
         'LogFile' => ['value' => '/home/hostbill/templates_c/maxiofs.log', 'type' => 'input', 'default' => '/home/hostbill/templates_c/maxiofs.log', 'description' => 'Path of the module log file (Monolog format)'],
     ];
 
@@ -74,7 +72,7 @@ class maxiofs extends HostingModule
         'option4' => ['name' => 'Tenant', 'value' => false, 'type' => 'input', 'default' => false],
         // Credentials profile: kept access key, its secret (hidden detail, like option2) and the single bucket.
         'option5' => ['name' => 'access_key', 'value' => false, 'type' => 'input', 'default' => false],
-        // Users disabled by Suspend ("u1,u2"), re-enabled by Unsuspend.
+        // Users disabled by the Suspend of an earlier module version ("u1,u2"), re-enabled by Unsuspend.
         'option6' => ['name' => 'suspended_users', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option7' => ['name' => 'secret_key', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option8' => ['name' => 'bucket', 'value' => false, 'type' => 'input', 'default' => false],
@@ -83,7 +81,7 @@ class maxiofs extends HostingModule
     /** Internal DesiredState key => HostBill variable of the configurable option. */
     private const COMPONENTS = [
         'storage' => 'maxiofs_storage', 'buckets' => 'maxiofs_buckets', 'keys' => 'maxiofs_keys',
-        'cors' => 'maxiofs_cors', 'versioning' => 'maxiofs_versioning', 'objectlock' => 'maxiofs_objectlock',
+        'bandwidth' => 'maxiofs_bandwidth', 'objectlock' => 'maxiofs_objectlock',
     ];
 
     /** Actions also logged in the HostBill account log (short messages, never a secret). */
@@ -147,6 +145,25 @@ class maxiofs extends HostingModule
     public function serviceId()
     {
         return (string) ($this->account_details['id'] ?? '');
+    }
+
+    /**
+     * Whether the service has a web console (see DesiredState::hasConsole()). An invalid product configuration
+     * falls back on the profile: a credentials service counts as having no console, any other one as having one.
+     */
+    public function hasConsole()
+    {
+        try {
+            return $this->consoleEnabled();
+        } catch (\InvalidArgumentException $e) {
+            return !$this->isCredentialsProfile();
+        }
+    }
+
+    /** Same as hasConsole() but lets an invalid configuration throw InvalidArgumentException. */
+    private function consoleEnabled(): bool
+    {
+        return !$this->profile()->isCredentials() || $this->desired()->hasConsole();
     }
 
     /** Whether the product uses the credentials profile; an invalid Profile value counts as console here. */
@@ -220,13 +237,7 @@ class maxiofs extends HostingModule
                 $out[$key] = self::optionValue($this->account_config[$variable] ?? null);
                 continue;
             }
-            // resource() fallback: a checked checkbox returns an array (even [""]), an unchecked one null.
-            $raw = $this->resource($variable);
-            if (in_array($key, ['cors', 'versioning'], true)) {
-                $out[$key] = is_array($raw) ? 1 : 0;
-            } else {
-                $out[$key] = self::optionValue($raw);
-            }
+            $out[$key] = self::optionValue($this->resource($variable));
         }
         // Product profile: a module option (Profile), not a configurable option.
         $out['profile'] = (string) ($this->options['Profile']['value'] ?? '');
@@ -312,7 +323,9 @@ class maxiofs extends HostingModule
                     'The service account must change its password: change it in the MaxIOFS console, then update the HostBill server');
             }
             $admin->request('GET', '/tenants');
-            $this->info('MaxIOFS connection OK: global admin service account, without 2FA, password up to date');
+            $version = $admin->serverVersion();
+            ServiceManager::assertSupportedVersion($version);
+            $this->info("MaxIOFS connection OK (MaxIOFS $version): global admin service account, without 2FA, password up to date");
             return true;
         });
     }
@@ -322,17 +335,20 @@ class maxiofs extends HostingModule
         return $this->guard('Create', function () {
             $desired = $this->desired();
             $this->assertClientId();
+            $password = '';
+            if ($desired->hasConsole()) {
+                // Customer console password: taken from option2 if it exists (retry), otherwise generated.
+                // Never logged nor passed to addInfo/addError (masked in every message, see hide()).
+                $password = (string) ($this->details['option2']['value'] ?? '');
+                if ($password === '') {
+                    $password = Names::consolePassword();
+                }
+                $this->hide($password);
+                $this->details['option2']['value'] = $password;
+            }
             if ($desired->profile->isCredentials()) {
-                return $this->createKeyService($desired);
+                return $this->createKeyService($desired, $password);
             }
-            // Customer console password: taken from option2 if it exists (retry), otherwise generated.
-            // Never logged nor passed to addInfo/addError (masked in every message, see hide()).
-            $password = (string) ($this->details['option2']['value'] ?? '');
-            if ($password === '') {
-                $password = Names::consolePassword();
-            }
-            $this->hide($password);
-            $this->details['option2']['value'] = $password;
             // No key at creation: the customer creates their own in the MaxIOFS console.
             $manager = $this->manager();
             $r = $manager->provision($this->sid(), $desired, $this->firstBucketFullName(), $password);
@@ -349,17 +365,22 @@ class maxiofs extends HostingModule
     }
 
     /**
-     * Create of a credentials-profile service: tenant, roles, user (random password, never stored), single
-     * bucket, then the kept key. Details are written only once the key is ensured; the Secret Key is masked in every message.
+     * Create of a credentials-profile service: tenant, roles, user (console password given by Create when the
+     * service has a console, otherwise random and never stored), single bucket, then the kept key. Details are
+     * written only once the key is ensured; the Secret Key is masked in every message.
      */
-    private function createKeyService(DesiredState $desired)
+    private function createKeyService(DesiredState $desired, #[\SensitiveParameter] string $password)
     {
         $sid = $this->sid();
         $storedSecret = (string) ($this->details['option7']['value'] ?? '');
         $this->hide($storedSecret);
         $storedAccess = (string) ($this->details['option5']['value'] ?? '');
         $manager = $this->manager();
-        $r = $manager->provision($sid, $desired, $this->firstBucketFullName(), '');
+        $r = $manager->provision($sid, $desired, $this->firstBucketFullName(), $password);
+        if (!$r['created'] && $password !== '') {
+            // Replay: the user already existed, its password may differ; align it with option2.
+            $manager->changePassword($sid, $password);
+        }
         $pair = $manager->ensureKey($sid, $storedAccess !== '' ? $storedAccess : null, $storedSecret !== '');
         if ($pair !== null) {
             $this->hide($pair['secretKey']);
@@ -390,7 +411,7 @@ class maxiofs extends HostingModule
                 $pair = $this->manager()->regenerateKey($this->sid());
             } catch (\Throwable $e) {
                 // regenerateKey deletes before creating: the stored key may no longer exist. Forget it, the next
-                // synchronization (ensureKey) creates a new one.
+                // Regenerate key creates a new one.
                 $this->details['option5']['value'] = '';
                 $this->details['option7']['value'] = '';
                 throw $e;
@@ -413,29 +434,22 @@ class maxiofs extends HostingModule
                 $this->info($alert);
             }
             if ($desired->profile->isCredentials()) {
-                $this->repairKey($manager);
+                $this->checkKey($manager);
             }
             return true;
         });
     }
 
     /**
-     * Credentials profile, after a synchronization: ensures the kept key (ensureKey) and stores a new pair if one was created
-     * (stored key missing in MaxIOFS, secret not stored, customer user recreated). The secret is masked in every message.
+     * Credentials profile, after a synchronization: read-only check of the stored access key. A missing key is
+     * reported, never recreated: the operator uses "Regenerate key". Nothing is written or deleted.
      */
-    private function repairKey(ServiceManager $manager)
+    private function checkKey(ServiceManager $manager)
     {
-        $secret = (string) ($this->details['option7']['value'] ?? '');
-        $this->hide($secret);
         $access = (string) ($this->details['option5']['value'] ?? '');
-        $pair = $manager->ensureKey($this->sid(), $access !== '' ? $access : null, $secret !== '');
-        if ($pair === null) {
-            return;
+        if ($access === '' || !$manager->hasKey($this->sid(), $access)) {
+            $this->info('S3 access key missing: use Regenerate key');
         }
-        $this->hide($pair['secretKey']);
-        $this->details['option5']['value'] = $pair['accessKey'];
-        $this->details['option7']['value'] = $pair['secretKey'];
-        $this->info('S3 key recreated: update the application configuration of the customer');
     }
 
     /**
@@ -458,7 +472,7 @@ class maxiofs extends HostingModule
         return $this->guard('ChangePassword', function () use ($newpassword) {
             $password = (string) $newpassword;
             $this->hide($password);
-            if ($this->profile()->isCredentials()) {
+            if (!$this->consoleEnabled()) {
                 $this->fail('Not applicable to this service (no console)');
                 return false;
             }
@@ -477,7 +491,7 @@ class maxiofs extends HostingModule
     {
         $old = (array) $this->account_config;
         $new = (array) $account_config;
-        // An unchecked checkbox is ABSENT from the parameter (probe finding): remove it from the old config.
+        // An unchecked checkbox is ABSENT from the parameter: remove it from the old config.
         foreach ($old as $variable => $entry) {
             if (!array_key_exists($variable, $new) && self::isCheckbox($entry)) {
                 unset($old[$variable]);
@@ -508,27 +522,20 @@ class maxiofs extends HostingModule
     public function Suspend()
     {
         return $this->guard('Suspend', function () {
-            // Merge with option6: a replayed or partial Suspend loses no already disabled user.
-            $users = $this->manager()->suspend($this->sid(), fn (string $u) => $this->addSuspendedUsers([$u]));
-            $this->addSuspendedUsers($users);
+            // The tenant status stops every user of the tenant; no user is changed.
+            $this->manager()->suspend($this->sid());
             return true;
         });
     }
 
-    /** @return list<string> users kept in option6 */
+    /** @return list<string> users disabled by an earlier module version, kept in option6 */
     private function suspendedUsers()
     {
         $stored = (string) ($this->details['option6']['value'] ?? '');
         return array_values(array_filter(array_map('trim', explode(',', $stored)), static fn ($u) => $u !== ''));
     }
 
-    /** @param list<string> $users */
-    private function addSuspendedUsers(array $users)
-    {
-        $this->details['option6']['value'] = implode(',', array_values(array_unique(array_merge($this->suspendedUsers(), $users))));
-    }
-
-    /** Re-enables the tenant then the users kept in option6 (empty: the customer user alone). */
+    /** Re-enables the tenant, then the users kept in option6 (empty: the customer user, if it is inactive). */
     public function Unsuspend()
     {
         return $this->guard('Unsuspend', function () {
@@ -541,8 +548,7 @@ class maxiofs extends HostingModule
     public function Terminate()
     {
         return $this->guard('Terminate', function () {
-            // Like Suspend: each disabled user is kept in option6, even if the termination is refused.
-            $r = $this->manager()->terminate($this->sid(), fn (string $u) => $this->addSuspendedUsers([$u]));
+            $r = $this->manager()->terminate($this->sid());
             if (!$r['deleted']) {
                 $this->addError(self::escape($r['report']));
                 return false;
@@ -571,7 +577,7 @@ class maxiofs extends HostingModule
                     $this->info($alert);
                 }
                 if ($desired->profile->isCredentials()) {
-                    $this->repairKey($manager);
+                    $this->checkKey($manager);
                 }
             } catch (\Throwable $e) {
                 $this->moduleLog('getSynchInfo.sync', ['result' => 'error',
@@ -745,7 +751,7 @@ class maxiofs extends HostingModule
     {
         $o = fn ($k) => $this->options[$k]['value'] ?? null;
         return Config::fromArray(['prefix' => $o('Prefix') ?: 'hb', 'unit_bytes' => (int) ($o('Unit') ?: 1000000000),
-            'base_actions' => $o('BaseActions')]);
+            'role_add' => (string) ($o('RoleAdd') ?? ''), 'role_remove' => (string) ($o('RoleRemove') ?? '')]);
     }
 
     private function desired() { return DesiredState::fromOptions($this->optionValues(), $this->config()); }
@@ -779,10 +785,7 @@ class maxiofs extends HostingModule
 
     private function manager()
     {
-        $admin = $this->adminClient();
-        $log = $this->libLogger();
-        $config = $this->config();
-        return new ServiceManager($admin, $config, $log, lockDir: $this->lockDirectory(), profile: $this->clientProfile(),
-            cleaner: new OptionCleaner($admin, $this->transport(), $this->conn['url'], $config, $log));
+        return new ServiceManager($this->adminClient(), $this->config(), $this->libLogger(),
+            lockDir: $this->lockDirectory(), profile: $this->clientProfile());
     }
 }

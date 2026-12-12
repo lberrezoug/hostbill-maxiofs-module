@@ -53,6 +53,6 @@ final class MaxiofsError extends \RuntimeException
             self::NETWORK => 'MaxIOFS unreachable',
             default => 'Request refused by MaxIOFS',
         };
-        return $prefix . ' — ' . $this->getMessage();
+        return $prefix . ': ' . $this->getMessage();
     }
 }

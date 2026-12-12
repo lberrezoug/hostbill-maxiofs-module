@@ -1,0 +1,19 @@
+# Local MaxIOFS lab for the module tests. Never point the tests at a production cluster.
+# MAXIOFS_IMAGE picks the MaxIOFS version (default: 1.12.0, pinned by digest).
+# Ports are published on 127.0.0.1 only. Bootstrap secrets live in lab/.env (not committed).
+name: hostbill-maxiofs-lab
+services:
+  maxiofs:
+    image: ${MAXIOFS_IMAGE:-maxiofs/maxiofs:1.12.0@sha256:f46602540b61205f14483cb653ab4d8bdb1103bb67b2c8749e3ba9191123afae}
+    restart: "no"
+    ports:
+      - "127.0.0.1:${LAB_S3_PORT:-9080}:8080"        # S3
+      - "127.0.0.1:${LAB_CONSOLE_PORT:-9081}:8081"   # console and /api/v1
+    volumes:
+      - lab-data:/data
+    environment:
+      MAXIOFS_DATA_DIR: "/data"
+      MAXIOFS_BOOTSTRAP_ACCESS_KEY: "${LAB_BOOTSTRAP_ACCESS_KEY}"
+      MAXIOFS_BOOTSTRAP_SECRET_KEY: "${LAB_BOOTSTRAP_SECRET_KEY}"
+volumes:
+  lab-data:

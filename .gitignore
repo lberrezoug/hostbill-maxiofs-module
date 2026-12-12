@@ -1,2 +1,7 @@
 *:Zone.Identifier
 .DS_Store
+vendor/
+.phpunit.cache/
+.matrix-tmp/
+lab/.env
+lab/*.secret

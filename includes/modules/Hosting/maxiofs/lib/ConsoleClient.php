@@ -55,6 +55,20 @@ final class ConsoleClient
         $this->log->log('login', ['user' => $this->username, 'must_change_password' => $this->mustChangePassword]);
     }
 
+    /** Version of the MaxIOFS server (GET /version), e.g. "1.12.0"; '' if it does not say. */
+    public function serverVersion(): string
+    {
+        try {
+            $v = $this->request('GET', '/version')['version'] ?? '';
+        } catch (MaxiofsError $e) {
+            if ($e->type === MaxiofsError::NOT_FOUND) {
+                return '';   // a server without this route predates the versions the module supports
+            }
+            throw $e;
+        }
+        return is_scalar($v) ? trim((string) $v) : '';
+    }
+
     /** True if the last login reported a password to change. */
     public function mustChangePassword(): bool
     {
