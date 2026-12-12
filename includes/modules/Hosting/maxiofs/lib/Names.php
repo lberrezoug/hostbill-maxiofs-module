@@ -16,12 +16,10 @@ final class Names
     public static function clientUser(Config $c, string $sid): string { return $c->prefix . '-' . self::sid($sid); }
     /** Tenant name of a pre-release service, "<prefix>-<service id>": only detected at Terminate, never used otherwise. */
     public static function legacyTenant(Config $c, string $sid): string { return $c->prefix . '-' . self::sid($sid); }
-    /** Temporary technical user of a tenant (option removal): "<tenant name>-tmp". */
-    public static function technicalUser(string $tenantName): string { return $tenantName . '-tmp'; }
     /** Full name of a global role: "<prefix>-<key>". */
     public static function role(Config $c, string $key): string
     {
-        if (!in_array($key, [Roles::STD, Roles::CORS, Roles::VERSIONS, Roles::CREDENTIALS, Roles::RETENTION], true)) {
+        if (!in_array($key, [Roles::CONSOLE, Roles::CREDENTIALS_ARCHIVE, Roles::CREDENTIALS_APP], true)) {
             throw new \InvalidArgumentException('Unknown role key');
         }
         return $c->prefix . '-' . $key;

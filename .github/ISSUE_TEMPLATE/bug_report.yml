@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not report security vulnerabilities here; use the private Security Advisories form instead. Never paste passwords, access keys or tokens.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got.
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: Module version
+    validations:
+      required: true
+  - type: input
+    id: maxiofs
+    attributes:
+      label: MaxIOFS version
+    validations:
+      required: true
+  - type: input
+    id: hostbill
+    attributes:
+      label: HostBill build and PHP version
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Product profile
+      options: [console, credentials, both]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Module log lines
+      description: The relevant lines of the module log. Secrets are masked, but check before posting.
+      render: text

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Like bin/php, with the Docker socket and the host docker client (static binary) mounted:
+# only for tests/lab-matrix.php, which runs aws-cli. Runs as root: temporary files go to
+# .matrix-tmp/ (ignored by git).
+set -euo pipefail
+DOCKER_BIN="$(readlink -f "$(command -v docker)" 2>/dev/null || true)"
+if [ -z "$DOCKER_BIN" ] || [ ! -x "$DOCKER_BIN" ]; then
+  echo "bin/php-docker: docker client not found on the host (command -v docker)." >&2
+  exit 1
+fi
+exec docker run --rm -i --network host -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$DOCKER_BIN":/usr/local/bin/docker:ro -e LAB_CONSOLE -e LAB_S3 -e LAB_SECRET_FILE \
+  -v "$PWD":/app -w /app -e TMPDIR=/app/.matrix-tmp php:8.3-cli php -d zend.exception_ignore_args=1 "$@"
