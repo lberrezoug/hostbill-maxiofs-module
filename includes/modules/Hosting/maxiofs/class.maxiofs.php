@@ -17,19 +17,21 @@ use Maxiofs\Names;
 use Maxiofs\ModuleLogger;
 use Maxiofs\Profile;
 use Maxiofs\Redactor;
+use Maxiofs\S3Client;
 use Maxiofs\ServiceManager;
 
 class maxiofs extends HostingModule
 {
     protected $modname = 'MaxIOFS';
     protected $description = 'MaxIOFS S3 object storage: tenant, quotas, console access, options by role';
-    protected $version = '2.5.0';
+    protected $version = '2.6.0';
 
     /** Admin actions of the service (EasyDCIM form: method => label). */
     protected $commands = [
         'adminRevokeKeys' => 'Revoke access keys',
         'getSynchInfo' => 'Synchronize',
         'adminRegenerateKey' => 'Regenerate key',
+        'adminReleaseLegalHolds' => 'Release legal holds',
     ];
 
     protected $serverFields = [
@@ -41,7 +43,7 @@ class maxiofs extends HostingModule
         'username' => 'MaxIOFS service account (global admin, without 2FA)',
         'password' => 'Service account password',
         'field1' => 'Web console URL shown to the customer',
-        'field2' => 'Public S3 URL shown to the customer (credentials profile)',
+        'field2' => 'Public S3 URL: shown to the customer (credentials profile), used by Release legal holds',
     ];
 
     /**
@@ -76,6 +78,8 @@ class maxiofs extends HostingModule
         'option6' => ['name' => 'suspended_users', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option7' => ['name' => 'secret_key', 'value' => false, 'type' => 'hidden', 'default' => false],
         'option8' => ['name' => 'bucket', 'value' => false, 'type' => 'input', 'default' => false],
+        // Release legal holds: where the next click resumes (JSON), empty when nothing is in progress.
+        'option9' => ['name' => 'legal_hold_state', 'value' => false, 'type' => 'hidden', 'default' => false],
     ];
 
     /** Internal DesiredState key => HostBill variable of the configurable option. */
@@ -424,6 +428,64 @@ class maxiofs extends HostingModule
         });
     }
 
+    /**
+     * Admin command "Release legal holds", suspended services only: releases every legal hold of the tenant, on every
+     * object version, so that Terminate can delete it (see Maxiofs\LegalHoldRelease). When holds exist, every access
+     * of the customer is cut first: the stored console password and key no longer work and are cleared.
+     */
+    public function adminReleaseLegalHolds()
+    {
+        return $this->guard('adminReleaseLegalHolds', function () {
+            if (strtolower(trim((string) ($this->account_details['status'] ?? ''))) !== 'suspended') {
+                $this->fail('Suspend the service first');
+                return false;
+            }
+            if ($this->conn['s3'] === '') {
+                $this->fail('Set the public S3 URL of the server (Settings, Apps) first');
+                return false;
+            }
+            $stored = json_decode((string) ($this->details['option9']['value'] ?? ''), true);
+            $r = $this->releaseRun(is_array($stored) ? $stored : null);
+            if ($r['cut']) {
+                foreach (['option2', 'option5', 'option7'] as $detail) {
+                    $this->details[$detail]['value'] = '';
+                }
+            }
+            $this->details['option9']['value'] = $r['done'] || $r['state'] === null ? '' : json_encode($r['state']);
+            if (!$r['done']) {
+                $message = sprintf('%d legal holds released, %d object versions checked so far: run Release legal holds again',
+                    $r['released'], $r['checked']);
+            } else {
+                $message = $r['released'] === 0 ? 'No legal hold found: run Terminate'
+                    : sprintf('%d legal holds released: run Terminate', $r['released']);
+                if ($r['compliance']['count'] > 0) {
+                    $until = strtotime((string) $r['compliance']['until']);
+                    $message .= sprintf('. %d object versions stay under COMPLIANCE retention until %s: Terminate is refused until then.',
+                        $r['compliance']['count'], $until === false ? 'unknown' : gmdate('Y-m-d', $until));
+                }
+            }
+            $this->info($message);
+            return true;
+        });
+    }
+
+    /**
+     * One click of the release, with S3 clients on the public S3 URL of the server; every temporary secret is masked
+     * in the messages of the action.
+     * @param array<string,mixed>|null $state
+     * @return array{state: ?array<string,mixed>, cut: bool, released: int, checked: int, done: bool,
+     *               compliance: array{count:int, until:?string}}
+     */
+    protected function releaseRun(?array $state): array
+    {
+        $endpoint = $this->conn['s3'];
+        $s3 = function (string $accessKey, string $secretKey) use ($endpoint): S3Client {
+            $this->hide($secretKey);
+            return new S3Client($this->transport(), $endpoint, $accessKey, $secretKey);
+        };
+        return $this->manager()->releaseLegalHolds($this->sid(), $state, $s3);
+    }
+
     public function ChangePackage()
     {
         return $this->guard('ChangePackage', function () {
@@ -524,6 +586,7 @@ class maxiofs extends HostingModule
         return $this->guard('Suspend', function () {
             // The tenant status stops every user of the tenant; no user is changed.
             $this->manager()->suspend($this->sid());
+            $this->details['option9']['value'] = ''; // each suspension starts a new release
             return true;
         });
     }
@@ -541,6 +604,7 @@ class maxiofs extends HostingModule
         return $this->guard('Unsuspend', function () {
             $this->manager()->unsuspend($this->sid(), $this->suspendedUsers());
             $this->details['option6']['value'] = '';
+            $this->details['option9']['value'] = ''; // a release in progress is void once the customer is back
             return true;
         });
     }

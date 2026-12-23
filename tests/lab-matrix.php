@@ -22,7 +22,7 @@ declare(strict_types=1);
  *  - console also turns Object Lock on for an existing versioned bucket (allowed by its default role); a canned ACL at
  *    bucket creation is refused.
  *  - end of each combo: terminate(). With a legal hold active (archive) MaxIOFS refuses it and nothing is deleted;
- *    the service is reactivated, the holds lifted, and terminate() deletes the tenant (GOVERNANCE retention included).
+ *    Release legal holds lifts every hold of the suspended tenant, and terminate() deletes it (GOVERNANCE retention included).
  * Other checks (life cycle, quotas, bandwidth): tests/Integration/.
  * Usage: bin/php-docker tests/lab-matrix.php [console|archive|app]   (local LAB only, tenants hbtest-*)
  */
@@ -452,18 +452,17 @@ try {
             try {
                 $t = $km->terminate($sid);
                 if (!$t['deleted']) {
-                    // MaxIOFS keeps a tenant while a legal hold remains: reactivate, lift every hold, terminate again.
+                    // MaxIOFS keeps a tenant while a legal hold remains: Release legal holds, then terminate again.
                     note(str_starts_with($t['report'], 'Nothing was deleted and the tenant is suspended'),
                         "$combo  terminate refused while a legal hold is active: {$t['report']}");
-                    $km->unsuspend($sid, []);
-                    LabEnv::waitStatus(static fn (): int => aws($tmp, "s3api list-objects-v2 --bucket $b")[0] === 0 ? 200 : 0, 200);
-                    $versions = json_decode(aws($tmp, "s3api list-object-versions --bucket $b --output json")[1], true) ?: [];
-                    $lifted = true;
-                    foreach ($versions['Versions'] ?? [] as $v) {
-                        $lifted = aws($tmp, "s3api put-object-legal-hold --bucket $b --key {$v['Key']} --version-id {$v['VersionId']}"
-                            . ' --legal-hold Status=OFF')[0] === 0 && $lifted;
-                    }
-                    note($lifted, "$combo  legal holds lifted on every version after reactivation");
+                    $s3 = static fn (string $ak, string $sk): \Maxiofs\S3Client => new \Maxiofs\S3Client(
+                        new \Maxiofs\Http\CurlTransport(20, false), 'http://' . LabEnv::s3Host(), $ak, $sk);
+                    $state = null;
+                    do {
+                        $rel = $km->releaseLegalHolds($sid, $state, $s3);
+                        $state = $rel['state'];
+                    } while (!$rel['done']);
+                    note($rel['released'] > 0 && $rel['cut'], "$combo  Release legal holds: {$rel['released']} released");
                     $t = $km->terminate($sid);
                 } elseif ($archive) {
                     note(false, "$combo  terminate with a legal hold active was not refused");
