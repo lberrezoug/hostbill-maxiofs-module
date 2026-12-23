@@ -400,7 +400,7 @@ final class HostbillAdapterTest extends TestCase
     {
         $c = (new \ReflectionClass(\maxiofs::class))->getDefaultProperties()['commands'];
         self::assertSame(['adminRevokeKeys' => 'Revoke access keys', 'getSynchInfo' => 'Synchronize',
-            'adminRegenerateKey' => 'Regenerate key'], $c);
+            'adminRegenerateKey' => 'Regenerate key', 'adminReleaseLegalHolds' => 'Release legal holds'], $c);
         foreach (array_keys($c) as $method) {
             self::assertTrue(method_exists(\maxiofs::class, $method), $method);
         }
@@ -633,11 +633,11 @@ final class HostbillAdapterTest extends TestCase
     public function testModuleIdentityAndServerFieldsV2(): void
     {
         $p = (new \ReflectionClass(\maxiofs::class))->getDefaultProperties();
-        self::assertSame('2.5.0', $p['version']);
+        self::assertSame('2.6.0', $p['version']);
         self::assertSame('MaxIOFS S3 object storage: tenant, quotas, console access, options by role', $p['description']);
         self::assertTrue($p['serverFields']['field1']);
         self::assertTrue($p['serverFields']['field2']);
-        self::assertSame('Public S3 URL shown to the customer (credentials profile)', $p['serverFieldsDescription']['field2']);
+        self::assertSame('Public S3 URL: shown to the customer (credentials profile), used by Release legal holds', $p['serverFieldsDescription']['field2']);
         self::assertSame('Web console URL shown to the customer', $p['serverFieldsDescription']['field1']);
         self::assertSame('0, N, GOVERNANCE:N, COMPLIANCE:N or APP (no default retention, managed by the application)',
             $p['options']['ObjectLock']['description']);
@@ -1653,5 +1653,97 @@ final class HostbillAdapterTest extends TestCase
         self::assertSame('42', $m->serviceId());
         $m->account_details = [];
         self::assertSame('', $m->serviceId());
+    }
+
+    /** Adapter whose release run returns $result (the algorithm is covered by LegalHoldReleaseTest). */
+    private function releaseModule(array $result, string $status = 'Suspended', string $s3 = 'https://s3.example'): \maxiofs
+    {
+        $m = new class($this->log, $result) extends \maxiofs {
+            public ?array $seenState = null;
+            public int $runs = 0;
+            public function __construct(string $path, private array $result)
+            {
+                $this->options['LogFile']['value'] = $path;
+            }
+            public function detailValue(string $k) { return $this->details[$k]['value'] ?? null; }
+            public function setDetail(string $k, $v): void { $this->details[$k]['value'] = $v; }
+            protected function releaseRun(?array $state): array
+            {
+                $this->runs++;
+                $this->seenState = $state;
+                return $this->result;
+            }
+        };
+        $m->connect(['host' => 'https://c.example', 'username' => 'svc', 'password' => 'TOP-SECRET', 'field2' => $s3]);
+        $m->account_details = ['id' => '42', 'client_id' => '1201', 'status' => $status];
+        return $m;
+    }
+
+    private static function released(bool $done, int $released, int $checked, bool $cut, int $compliance = 0, ?string $until = null): array
+    {
+        return ['state' => $done ? null : ['bucket' => 'b', 'keyMarker' => 'k', 'versionIdMarker' => 'v', 'cut' => $cut],
+            'cut' => $cut, 'released' => $released, 'checked' => $checked, 'done' => $done,
+            'compliance' => ['count' => $compliance, 'until' => $until]];
+    }
+
+    public function testReleaseIsAnAdminCommand(): void
+    {
+        $r = new \ReflectionProperty(\maxiofs::class, 'commands');
+        self::assertSame('Release legal holds', $r->getValue($this->module())['adminReleaseLegalHolds']);
+    }
+
+    public function testReleaseRefusedWhenNotSuspended(): void
+    {
+        $m = $this->releaseModule(self::released(true, 0, 0, false), 'Active');
+        self::assertFalse($m->adminReleaseLegalHolds());
+        self::assertSame(['Suspend the service first'], $m->errors);
+        self::assertSame(0, $m->runs);
+    }
+
+    public function testReleaseRefusedWithoutS3Url(): void
+    {
+        $m = $this->releaseModule(self::released(true, 0, 0, false), 'Suspended', '');
+        self::assertFalse($m->adminReleaseLegalHolds());
+        self::assertSame(['Set the public S3 URL of the server (Settings, Apps) first'], $m->errors);
+        self::assertSame(0, $m->runs);
+    }
+
+    public function testReleaseStoresStateAndReportsProgress(): void
+    {
+        $m = $this->releaseModule(self::released(false, 3, 3500, true));
+        $m->setDetail('option9', json_encode(['bucket' => 'a']));
+        self::assertTrue($m->adminReleaseLegalHolds());
+        self::assertSame(['bucket' => 'a'], $m->seenState);
+        self::assertSame(['bucket' => 'b', 'keyMarker' => 'k', 'versionIdMarker' => 'v', 'cut' => true],
+            json_decode((string) $m->detailValue('option9'), true));
+        self::assertSame(['3 legal holds released, 3500 object versions checked so far: run Release legal holds again'], $m->infos);
+    }
+
+    public function testReleaseDoneClearsStateAndReportsTerminate(): void
+    {
+        $m = $this->releaseModule(self::released(true, 0, 12, false));
+        $m->setDetail('option9', json_encode(['bucket' => 'a']));
+        self::assertTrue($m->adminReleaseLegalHolds());
+        self::assertSame('', $m->detailValue('option9'));
+        self::assertSame(['No legal hold found: run Terminate'], $m->infos);
+
+        $m2 = $this->releaseModule(self::released(true, 5, 12, true, 4, '2031-03-14T00:00:00Z'));
+        self::assertTrue($m2->adminReleaseLegalHolds());
+        self::assertSame(['5 legal holds released: run Terminate. 4 object versions stay under COMPLIANCE retention until '
+            . '2031-03-14: Terminate is refused until then.'], $m2->infos);
+    }
+
+    public function testSecretsClearedOnlyAfterCut(): void
+    {
+        foreach ([true, false] as $cut) {
+            $m = $this->releaseModule(self::released(true, $cut ? 1 : 0, 1, $cut));
+            foreach (['option2' => 'pw', 'option5' => 'AK', 'option7' => 'SK'] as $k => $v) {
+                $m->setDetail($k, $v);
+            }
+            self::assertTrue($m->adminReleaseLegalHolds());
+            foreach (['option2' => 'pw', 'option5' => 'AK', 'option7' => 'SK'] as $k => $v) {
+                self::assertSame($cut ? '' : $v, $m->detailValue($k), "$k cut=" . var_export($cut, true));
+            }
+        }
     }
 }

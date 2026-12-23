@@ -4,7 +4,7 @@
 
 **Sell and automate S3-compatible object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).**
 
-[![Version 2.5.0](https://img.shields.io/badge/version-2.5.0-blue)](../../releases)
+[![Version 2.6.0](https://img.shields.io/badge/version-2.6.0-blue)](../../releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white)
 ![HostBill](https://img.shields.io/badge/HostBill-Hosting%20module-0a66c2)
@@ -105,7 +105,7 @@ Create an App linked to the MaxIOFS module:
 | Username | Service account |
 | Password | Service account password |
 | Field 1 | Web console URL shown to clients (defaults to the API URL) |
-| Field 2 | Public S3 endpoint shown to `credentials` clients, e.g. `https://s3.example.com` |
+| Field 2 | Public S3 endpoint, e.g. `https://s3.example.com`: shown to `credentials` clients, and used by *Release legal holds* |
 
 Click **Test Connection**. The test logs in, checks that the account is a global admin without 2FA, and lists the tenants.
 
@@ -227,6 +227,7 @@ The client can then neither create an Object Lock bucket nor turn Object Lock on
 | Revoke access keys | `console` | Deletes all of the client's keys (lost or compromised key); the client creates a new one in the console |
 | Regenerate key | `credentials` | Replaces the access key and updates the widget |
 | Change Password | `console`, and `credentials` with a retention | Sets a new console password |
+| Release legal holds | all, suspended services only | Releases every legal hold of the tenant so that *Terminate* can delete it (see [Termination and legal holds](#termination-and-legal-holds)) |
 
 If the client changes their password in the console, HostBill still shows the old one: set it again with *Change Password*.
 
@@ -238,7 +239,17 @@ If the client changes their password in the console, HostBill still shows the ol
 
 *Terminate* is the only action that deletes data. It suspends the tenant, then deletes it with all its buckets, objects, users and keys, and clears the stored credentials.
 
-MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module says so. To delete the service anyway, unsuspend it, have the legal holds lifted (by the client, or with the client's credentials), then run *Terminate* again; a COMPLIANCE retention can only be waited out. Objects under GOVERNANCE retention are deleted.
+MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module says so. Objects under GOVERNANCE retention are deleted.
+
+**Releasing the legal holds.** Run *Release legal holds* on the suspended service, then *Terminate*:
+
+1. The command first reads every object version of the tenant's Object Lock buckets, without changing anything. If no legal hold is found, it says so and nothing else happens.
+2. If legal holds are found, it first cuts every access of the client: all access keys of the tenant are deleted, the client user gets a random console password that nobody knows, and the other users of the tenant are disabled. The stored console password and key are cleared in HostBill.
+3. It then reactivates the tenant only for the time needed to release the holds, with a temporary key of the client user, and suspends it again, even when an error occurs.
+4. One click works for about 20 seconds. If holds remain, the message says so: run the command again, it resumes where it stopped.
+5. Object versions under a COMPLIANCE retention are counted, with the latest expiry date: nobody can shorten that retention, and *Terminate* stays refused until it expires.
+
+After the command, the service cannot be used as before: it is meant to be terminated. MaxIOFS lets the module's administrator account read a client's buckets but not change them, which is why the release uses the client user. If the client set up their own identity provider (LDAP or OIDC) in MaxIOFS, a sign-in through it during the few seconds the tenant is active cannot be ruled out.
 
 > [!CAUTION]
 > Check the content with the client before terminating, and keep automatic termination disabled.

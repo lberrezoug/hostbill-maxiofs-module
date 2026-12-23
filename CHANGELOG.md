@@ -3,6 +3,18 @@
 All notable changes are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 Each version is also published as a GitHub release with its archives and checksums.
 
+## 2.6.0
+
+Requires MaxIOFS 1.12.0 or later.
+
+- New admin command *Release legal holds* for suspended services: it releases every legal hold of the tenant, on
+  every object version, so that *Terminate* can delete it. When holds are found, every access of the client is cut
+  first (keys deleted, random console password, other users disabled) and the stored password and key are cleared.
+  The tenant is reactivated only for the time of the release. Object versions under COMPLIANCE retention are
+  reported with their latest expiry date. The server's public S3 URL (Field 2) must be set.
+- `RoleRemove` can no longer remove every action of a role.
+- New hidden service detail `legal_hold_state` (resume point of the command).
+
 ## 2.5.0
 
 Requires MaxIOFS 1.12.0 or later. Upgrade MaxIOFS first, then the module. See *Upgrading from 1.0.0* in the README.
