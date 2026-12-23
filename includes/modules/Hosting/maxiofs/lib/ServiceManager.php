@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace Maxiofs;
 
-final class ServiceManager
+final class ServiceManager implements ReleaseTarget
 {
     /**
      * Oldest MaxIOFS version supported: it enforces the tenant status for every user of the tenant, addresses users by
@@ -22,6 +22,7 @@ final class ServiceManager
 
     private bool $rolesEnsured = false;
     private bool $serverChecked = false;
+    private ?string $serviceAccountId = null;
 
     public function __construct(
         private readonly ConsoleClient $admin,
@@ -491,6 +492,133 @@ final class ServiceManager
             $this->admin->request('PUT', '/users/' . rawurlencode($this->userIds[$sid]) . '/password', ['newPassword' => $password]);
             $this->log->log('user.password_changed', ['service' => $sid, 'user' => $user]);
         });
+    }
+
+    /**
+     * "Release legal holds" on a suspended service, under the service lock (see LegalHoldRelease).
+     * @param array<string,mixed>|null $state resume state of the previous click
+     * @param \Closure(string,string):S3Client $s3 S3 client for an access key and its secret
+     * @return array{state: ?array<string,mixed>, cut: bool, released: int, checked: int, done: bool,
+     *               compliance: array{count:int, until:?string}}
+     */
+    public function releaseLegalHolds(string $sid, ?array $state, \Closure $s3, float $budget = 20.0, ?\Closure $now = null): array
+    {
+        return $this->locked($sid, function () use ($sid, $state, $s3, $budget, $now): array {
+            $this->assertSupportedServer();
+            return (new LegalHoldRelease($this, $s3, $this->log, $now ?? static fn (): float => microtime(true), $budget))
+                ->run($sid, $state);
+        });
+    }
+
+    public function tenantIdOf(string $sid): string
+    {
+        return $this->tenantId($sid);
+    }
+
+    public function customerUserRow(string $sid): ?array
+    {
+        $tid = $this->tenantId($sid);
+        return $this->findTenantUser($tid, $this->clientUser($sid, $tid));
+    }
+
+    public function customerRoleActions(array $userRow): array
+    {
+        $roles = array_map('strval', (array) ($userRow['roles'] ?? []));
+        foreach (Roles::definitions($this->c) as $key => $actions) {
+            if (in_array(Roles::name($this->c, $key), $roles, true)) {
+                return array_map('strtolower', $actions);
+            }
+        }
+        return [];
+    }
+
+    public function bucketNames(string $tid): array
+    {
+        $names = [];
+        foreach ($this->tenantBuckets($tid) as $b) {
+            if (is_string($b['name'] ?? null) && $b['name'] !== '') {
+                $names[] = $b['name'];
+            }
+        }
+        return $names;
+    }
+
+    /**
+     * Before the legal holds are released: every key of every tenant user is deleted, the customer gets a random
+     * console password that nobody knows, and the other users of the tenant are disabled. The service is then no
+     * longer usable as it was: it is meant to be terminated.
+     */
+    public function cutCustomerAccess(string $sid, string $tid): void
+    {
+        $customer = $this->clientUser($sid, $tid);
+        $rows = $this->tenantUsers($tid);
+        $keys = 0;
+        foreach ($rows as $u) {
+            $id = rawurlencode(self::userId($u));
+            foreach (self::keyIds($this->admin->request('GET', '/users/' . $id . '/access-keys')) as $k) {
+                $this->admin->requestRaw('DELETE', '/users/' . $id . '/access-keys/' . rawurlencode($k));
+                $keys++;
+            }
+        }
+        $disabled = 0;
+        foreach ($rows as $u) {
+            $id = rawurlencode(self::userId($u));
+            if ($u['username'] === $customer) {
+                $this->admin->request('PUT', '/users/' . $id . '/password', ['newPassword' => Names::consolePassword()]);
+            } elseif (strtolower((string) ($u['status'] ?? '')) === 'active') {
+                $this->admin->request('PUT', '/users/' . $id, ['status' => 'inactive']);
+                $disabled++;
+            }
+        }
+        $this->log->log('service.access_cut', ['service' => $sid, 'keysDeleted' => $keys, 'usersDisabled' => $disabled]);
+    }
+
+    public function setTenantActive(string $tid, bool $active): void
+    {
+        $this->admin->request('PUT', '/tenants/' . rawurlencode($tid), ['status' => $active ? 'active' : 'inactive']);
+        $this->log->log('tenant.status', ['tenant' => $tid, 'status' => $active ? 'active' : 'inactive']);
+    }
+
+    public function createServiceKey(): array
+    {
+        $k = $this->admin->request('POST', '/users/' . rawurlencode($this->serviceAccountId()) . '/access-keys');
+        $access = is_scalar($k['accessKey'] ?? null) ? (string) $k['accessKey'] : '';
+        $secret = is_scalar($k['secretKey'] ?? null) ? (string) $k['secretKey'] : '';
+        if ($access === '' || $secret === '') {
+            throw new MaxiofsError(MaxiofsError::INVALID, 'MaxIOFS did not return the temporary key of the service account');
+        }
+        $this->log->log('key.service_created', ['accessKey' => $access]);
+        return ['accessKey' => $access, 'secretKey' => $secret];
+    }
+
+    public function deleteServiceKey(string $accessKey): void
+    {
+        $this->admin->requestRaw('DELETE', '/users/' . rawurlencode($this->serviceAccountId()) . '/access-keys/' . rawurlencode($accessKey));
+        $this->log->log('key.service_deleted', ['accessKey' => $accessKey]);
+    }
+
+    public function createCustomerKey(string $sid): array
+    {
+        return $this->createKeyUnlocked($sid);
+    }
+
+    public function deleteCustomerKey(string $sid, string $accessKey): void
+    {
+        $this->deleteKeysUnlocked($sid, [['id' => $accessKey]]);
+    }
+
+    /** MaxIOFS ID of the module's service account (GET /auth/me), read once. */
+    private function serviceAccountId(): string
+    {
+        if ($this->serviceAccountId === null) {
+            $me = $this->admin->request('GET', '/auth/me');
+            $id = is_scalar($me['id'] ?? null) ? (string) $me['id'] : '';
+            if ($id === '') {
+                throw new MaxiofsError(MaxiofsError::INVALID, 'MaxIOFS did not return the id of the service account');
+            }
+            $this->serviceAccountId = $id;
+        }
+        return $this->serviceAccountId;
     }
 
     /** Row of the service tenant (GET /tenants/{id}), shared by usage() and space(). @return array<string,mixed> */

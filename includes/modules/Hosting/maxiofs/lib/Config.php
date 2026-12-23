@@ -67,6 +67,16 @@ final class Config
                 throw new \InvalidArgumentException('maxiofs:TenantAdmin cannot be added or removed');
             }
         }
+        // A role without any action would let the customer sign in and be refused everything, without any message.
+        $remove = array_map('strtolower', $roleRemove);
+        $roles = [Roles::CONSOLE => self::CONSOLE_ROLE, Roles::CREDENTIALS_ARCHIVE => self::CREDENTIALS_ARCHIVE_ROLE,
+            Roles::CREDENTIALS_APP => self::CREDENTIALS_APP_ROLE];
+        foreach ($roles as $key => $actions) {
+            $left = array_filter([...$actions, ...$roleAdd], static fn (string $a): bool => !in_array(strtolower($a), $remove, true));
+            if ($left === []) {
+                throw new \InvalidArgumentException('RoleRemove removes every action of role ' . $key);
+            }
+        }
     }
 
     /**

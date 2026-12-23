@@ -4,7 +4,7 @@
 
 **Sell and automate S3-compatible object storage from [HostBill](https://hostbillapp.com) with [MaxIOFS](https://github.com/MaxIOFS/MaxIOFS).**
 
-[![Version 2.5.0](https://img.shields.io/badge/version-2.5.0-blue)](../../releases)
+[![Version 2.6.0](https://img.shields.io/badge/version-2.6.0-blue)](../../releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white)
 ![HostBill](https://img.shields.io/badge/HostBill-Hosting%20module-0a66c2)
@@ -20,20 +20,21 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 
 ## Table of contents
 
-- [Features](#features)
-- [Requirements](#requirements)
+- [Overview](#overview)
 - [Installation](#installation)
 - [Configuration](#configuration)
-- [How it works](#how-it-works)
-- [Upgrading from 1.0.0](#upgrading-from-100)
+- [Operations](#operations)
+- [Upgrading](#upgrading)
 - [Client area translation](#client-area-translation)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
+- [Development](#development)
 - [Built with Claude](#built-with-claude)
-- [Contributing](#contributing)
 - [License](#license)
 
-## Features
+## Overview
+
+### Features
 
 | | |
 |---|---|
@@ -45,7 +46,7 @@ The module is generic: it contains no pricing or plan logic. You build your offe
 | **Client area widgets** | Console Access, S3 Credentials and a usage Dashboard, all translatable. |
 | **Safe operations** | Idempotent (an interrupted creation can be replayed), per-service locking, automatic retry when MaxIOFS is busy, log file with secrets masked. |
 
-## Requirements
+### Requirements
 
 | Component | Version |
 |---|---|
@@ -104,7 +105,7 @@ Create an App linked to the MaxIOFS module:
 | Username | Service account |
 | Password | Service account password |
 | Field 1 | Web console URL shown to clients (defaults to the API URL) |
-| Field 2 | Public S3 endpoint shown to `credentials` clients, e.g. `https://s3.example.com` |
+| Field 2 | Public S3 endpoint, e.g. `https://s3.example.com`: shown to `credentials` clients, and used by *Release legal holds* |
 
 Click **Test Connection**. The test logs in, checks that the account is a global admin without 2FA, and lists the tenants.
 
@@ -158,9 +159,9 @@ In the product's **Client Functions** tab, click *Refresh available functions* a
 | Dashboard | all | Buckets used and storage used against the purchased quota |
 
 > [!WARNING]
-> **Disable automatic termination for unpaid invoices** on these products: termination deletes data and should be run manually (see [Termination](#termination)).
+> **Disable automatic termination for unpaid invoices** on these products: termination deletes data and should be run manually (see [Termination](#termination-and-legal-holds)).
 
-### Example offers
+### 6. Example offers
 
 | | Self-service storage | Archive | Application backup |
 |---|---|---|---|
@@ -172,7 +173,7 @@ In the product's **Client Functions** tab, click *Refresh available functions* a
 
 With the `credentials` profile, Object Lock must be active and the tenant is limited to 1 bucket and 1 key.
 
-## How it works
+## Operations
 
 ### Service creation
 
@@ -226,6 +227,7 @@ The client can then neither create an Object Lock bucket nor turn Object Lock on
 | Revoke access keys | `console` | Deletes all of the client's keys (lost or compromised key); the client creates a new one in the console |
 | Regenerate key | `credentials` | Replaces the access key and updates the widget |
 | Change Password | `console`, and `credentials` with a retention | Sets a new console password |
+| Release legal holds | all, suspended services only | Releases every legal hold of the tenant so that *Terminate* can delete it (see [Termination and legal holds](#termination-and-legal-holds)) |
 
 If the client changes their password in the console, HostBill still shows the old one: set it again with *Change Password*.
 
@@ -233,16 +235,32 @@ If the client changes their password in the console, HostBill still shows the ol
 
 *Suspend* sets the tenant inactive: every user of the tenant is refused (console, access keys, presigned URLs, share links), including the users the client created. No user is changed. *Unsuspend* reactivates the tenant.
 
-### Termination
+### Termination and legal holds
 
 *Terminate* is the only action that deletes data. It suspends the tenant, then deletes it with all its buckets, objects, users and keys, and clears the stored credentials.
 
-MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module says so. To delete the service anyway, unsuspend it, have the legal holds lifted (by the client, or with the client's credentials), then run *Terminate* again; a COMPLIANCE retention can only be waited out. Objects under GOVERNANCE retention are deleted.
+MaxIOFS refuses the deletion while an object of the tenant is under legal hold or under a COMPLIANCE retention that has not expired: nothing is deleted, the service stays suspended and the module says so. Objects under GOVERNANCE retention are deleted.
+
+**Releasing the legal holds.** Run *Release legal holds* on the suspended service, then *Terminate*:
+
+1. The command first reads every object version of the tenant's Object Lock buckets, without changing anything. If no legal hold is found, it says so and nothing else happens.
+2. If legal holds are found, it first cuts every access of the client: all access keys of the tenant are deleted, the client user gets a random console password that nobody knows, and the other users of the tenant are disabled. The stored console password and key are cleared in HostBill.
+3. It then reactivates the tenant only for the time needed to release the holds, with a temporary key of the client user, and suspends it again, even when an error occurs.
+4. One click works for about 20 seconds. If holds remain, the message says so: run the command again, it resumes where it stopped.
+5. Object versions under a COMPLIANCE retention are counted, with the latest expiry date: nobody can shorten that retention, and *Terminate* stays refused until it expires.
+6. A service suspended by module 1.0.0 still has its client user disabled: the command refuses it before changing anything. Run *Unsuspend*, then *Suspend*, then the command again.
+7. *Suspend* and *Unsuspend* forget a release in progress: the next click starts over.
+
+After the command, the service cannot be used as before: it is meant to be terminated. MaxIOFS lets the module's administrator account read a client's buckets but not change them, which is why the release uses the client user. If the client set up their own identity provider (LDAP or OIDC) in MaxIOFS, a sign-in through it during the few seconds the tenant is active cannot be ruled out.
 
 > [!CAUTION]
 > Check the content with the client before terminating, and keep automatic termination disabled.
 
-## Upgrading from 1.0.0
+## Upgrading
+
+Install a new version over the old one, clear the PHP opcache (or restart php-fpm), then run *Test Connection*. Read the [CHANGELOG](CHANGELOG.md) first: it lists every change that needs an action.
+
+### From 1.0.0
 
 1. Install the new files over the old ones and clear the PHP opcache or restart php-fpm.
 2. On each product, remove the `maxiofs_cors` and `maxiofs_versioning` Forms and the `BaseActions` value; add a `maxiofs_bandwidth` Form if you sell bandwidth limits.
@@ -292,9 +310,9 @@ A missing key keeps the English text. Admin-side messages are English only.
 
 - The console password and the S3 secret key are stored in the HostBill service details so the client can see them in the widgets. Anyone with access to the service details in the HostBill admin area can read them.
 - Secrets are never written to the log or to HostBill messages; the log masks them.
-- The module only uses public MaxIOFS APIs.
+- The module only uses public MaxIOFS APIs, with one service account; clients never get bucket policies, ACL changes, public access or IAM rights.
 
-Found a vulnerability? Please report it privately through [GitHub Security Advisories](../../security/advisories/new) rather than in a public issue.
+To report a vulnerability, see the [security policy](SECURITY.md). Do not open a public issue.
 
 ## Troubleshooting
 
@@ -309,15 +327,7 @@ Found a vulnerability? Please report it privately through [GitHub Security Advis
 
 The module log (`LogFile` option, also visible under *System Logs*) records every action without secrets.
 
-## Built with Claude
-
-This module was **vibe coded**: it was written with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, under the direction of the maintainer, who set the requirements, made the design decisions and reviewed the result. Every behaviour described above was checked against a MaxIOFS test instance before release.
-
-AI-assisted code deserves the same scrutiny as any third-party code: read it, and test the module on a staging HostBill and MaxIOFS before using it in production.
-
-## Contributing
-
-Bug reports and pull requests are welcome. When reporting a problem, include the HostBill build, the MaxIOFS version and the relevant lines of the module log (secrets are already masked, but check before posting).
+## Development
 
 ### Running the tests
 
@@ -337,6 +347,17 @@ bin/php-docker tests/lab-matrix.php
 ```
 
 `MAXIOFS_IMAGE` picks the MaxIOFS version of the lab; `LAB_CONSOLE`, `LAB_S3` and `LAB_SECRET_FILE` point the tests at another lab.
+
+
+### Contributing
+
+Bug reports and pull requests are welcome. When reporting a problem, include the HostBill build, the MaxIOFS version and the relevant lines of the module log (secrets are already masked, but check before posting).
+
+## Built with Claude
+
+This module was **vibe coded**: it was written with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, under the direction of the maintainer, who set the requirements, made the design decisions and reviewed the result. Every behaviour described above was checked against a MaxIOFS test instance before release.
+
+AI-assisted code deserves the same scrutiny as any third-party code: read it, and test the module on a staging HostBill and MaxIOFS before using it in production.
 
 ## License
 
