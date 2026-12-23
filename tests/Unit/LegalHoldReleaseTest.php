@@ -25,6 +25,7 @@ final class LegalHoldReleaseTest extends TestCase
     /** @var array<string,list<array{key:string,vid:string,hold:bool,mode?:string,until?:string}>> */
     public array $objects = [];
     public int $failPutAt = 0;
+    public bool $failCustomerKey = false;
     private int $puts = 0;
     private float $clock = 0.0;
     public float $tick = 0.0;
@@ -44,7 +45,7 @@ final class LegalHoldReleaseTest extends TestCase
             public function setTenantActive(string $tid, bool $active): void { $this->t->calls[] = $active ? 'active' : 'inactive'; }
             public function createServiceKey(): array { $this->t->calls[] = 'svcKey+'; return ['accessKey' => 'AKSVC', 'secretKey' => 'svc-secret']; }
             public function deleteServiceKey(string $accessKey): void { $this->t->calls[] = 'svcKey-'; }
-            public function createCustomerKey(string $sid): array { $this->t->calls[] = 'custKey+'; return ['accessKey' => 'AKCUST', 'secretKey' => 'cust-secret']; }
+            public function createCustomerKey(string $sid): array { if ($this->t->failCustomerKey) { throw new \RuntimeException('key refused'); } $this->t->calls[] = 'custKey+'; return ['accessKey' => 'AKCUST', 'secretKey' => 'cust-secret']; }
             public function deleteCustomerKey(string $sid, string $accessKey): void { $this->t->calls[] = 'custKey-'; }
         };
     }
@@ -151,7 +152,7 @@ final class LegalHoldReleaseTest extends TestCase
     {
         $this->objects['b1'] = [self::obj('a', 'v1', true), self::obj('a', 'v2', false), self::obj('dir/x y', 'v3', true)];
         $r = $this->release()->run('1', null);
-        $this->assertSame(['svcKey+', 'svcKey-', 'cut', 'custKey+', 'active', 'OFF AKCUST b1/a@v1', 'OFF AKCUST b1/dir/x y@v3',
+        $this->assertSame(['svcKey+', 'svcKey-', 'cut', 'active', 'custKey+', 'OFF AKCUST b1/a@v1', 'OFF AKCUST b1/dir/x y@v3',
             'inactive', 'custKey-'], $this->calls);
         $this->assertSame(2, $r['released']);
         $this->assertTrue($r['cut']);
@@ -244,5 +245,18 @@ final class LegalHoldReleaseTest extends TestCase
         ];
         $r = $this->release()->run('1', null);
         $this->assertSame(['count' => 2, 'until' => '2031-03-14T00:00:00Z'], $r['compliance']);
+    }
+
+    public function testTenantIsSuspendedAgainWhenTheCustomerKeyCannotBeCreated(): void
+    {
+        $this->objects['b1'] = [self::obj('a', 'v1', true)];
+        $this->failCustomerKey = true;
+        try {
+            $this->release()->run('1', null);
+            $this->fail('expected an error');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('key refused', $e->getMessage());
+        }
+        $this->assertSame(['cut', 'active', 'inactive'], array_slice($this->calls, 2));
     }
 }

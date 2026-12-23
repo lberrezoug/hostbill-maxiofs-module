@@ -116,11 +116,13 @@ final class LegalHoldRelease
      */
     private function releaseHeld(string $sid, string $tid, array $held): int
     {
-        $key = $this->m->createCustomerKey($sid);
+        // MaxIOFS refuses to create a key for a user of an inactive tenant: the tenant is reactivated first.
+        $key = null;
         $n = 0;
         $error = null;
         try {
             $this->m->setTenantActive($tid, true);
+            $key = $this->m->createCustomerKey($sid);
             $client = ($this->s3)($key['accessKey'], $key['secretKey']);
             foreach ($held as [$bucket, $object, $version]) {
                 $client->setLegalHold($bucket, $object, $version, false);
@@ -129,7 +131,11 @@ final class LegalHoldRelease
         } catch (\Throwable $e) {
             $error = $e;
         }
-        foreach ([fn () => $this->m->setTenantActive($tid, false), fn () => $this->m->deleteCustomerKey($sid, $key['accessKey'])] as $step) {
+        $steps = [fn () => $this->m->setTenantActive($tid, false)];
+        if ($key !== null) {
+            $steps[] = fn () => $this->m->deleteCustomerKey($sid, $key['accessKey']);
+        }
+        foreach ($steps as $step) {
             try {
                 $step();
             } catch (\Throwable $e) {
