@@ -12,6 +12,7 @@ Requires MaxIOFS 1.12.0 or later.
   first (keys deleted, random console password, other users disabled) and the stored password and key are cleared.
   The tenant is reactivated only for the time of the release. Object versions under COMPLIANCE retention are
   reported with their latest expiry date. The server's public S3 URL (Field 2) must be set.
+  A service suspended by module 1.0.0 must be unsuspended and suspended again first.
 - `RoleRemove` can no longer remove every action of a role.
 - New hidden service detail `legal_hold_state` (resume point of the command).
 

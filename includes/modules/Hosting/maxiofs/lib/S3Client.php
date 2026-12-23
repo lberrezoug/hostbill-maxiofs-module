@@ -104,6 +104,10 @@ final class S3Client
         $day = substr($amzDate, 0, 8);
         $host = (string) parse_url($this->endpoint, PHP_URL_HOST);
         $port = parse_url($this->endpoint, PHP_URL_PORT);
+        $scheme = strtolower((string) parse_url($this->endpoint, PHP_URL_SCHEME));
+        if (($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80)) {
+            $port = null; // curl leaves a default port out of the Host header
+        }
         $headers = ['host' => $port === null ? $host : $host . ':' . $port, 'x-amz-content-sha256' => hash('sha256', $payload),
             'x-amz-date' => $amzDate];
         if ($body !== null) {

@@ -139,4 +139,21 @@ final class S3ClientTest extends TestCase
         $this->expectException(MaxiofsError::class);
         $this->s3->legalHold('bkt', 'k', 'v');
     }
+
+    private static function authFor(string $endpoint): string
+    {
+        $t = new FakeTransport();
+        $t->queue(200, '<LegalHold><Status>OFF</Status></LegalHold>');
+        (new S3Client($t, $endpoint, 'AKTEST', self::SECRET, static fn (): int => 1797000000))->legalHold('bkt', 'k', 'v');
+        return (string) $t->requests[0]['headers']['Authorization'];
+    }
+
+    public function testDefaultPortIsNotSigned(): void
+    {
+        // curl sends "Host: s3.example" for a default port: the signature must cover the same value.
+        $this->assertSame(self::authFor('https://s3.example'), self::authFor('https://s3.example:443'));
+        $this->assertSame(self::authFor('http://s3.example'), self::authFor('http://s3.example:80'));
+        $this->assertNotSame(self::authFor('http://s3.example'), self::authFor('http://s3.example:9080'));
+        $this->assertNotSame(self::authFor('https://s3.example'), self::authFor('https://s3.example:80'));
+    }
 }

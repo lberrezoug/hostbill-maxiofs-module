@@ -248,6 +248,8 @@ MaxIOFS refuses the deletion while an object of the tenant is under legal hold o
 3. It then reactivates the tenant only for the time needed to release the holds, with a temporary key of the client user, and suspends it again, even when an error occurs.
 4. One click works for about 20 seconds. If holds remain, the message says so: run the command again, it resumes where it stopped.
 5. Object versions under a COMPLIANCE retention are counted, with the latest expiry date: nobody can shorten that retention, and *Terminate* stays refused until it expires.
+6. A service suspended by module 1.0.0 still has its client user disabled: the command refuses it before changing anything. Run *Unsuspend*, then *Suspend*, then the command again.
+7. *Suspend* and *Unsuspend* forget a release in progress: the next click starts over.
 
 After the command, the service cannot be used as before: it is meant to be terminated. MaxIOFS lets the module's administrator account read a client's buckets but not change them, which is why the release uses the client user. If the client set up their own identity provider (LDAP or OIDC) in MaxIOFS, a sign-in through it during the few seconds the tenant is active cannot be ruled out.
 

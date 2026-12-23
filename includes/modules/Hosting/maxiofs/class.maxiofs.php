@@ -586,6 +586,7 @@ class maxiofs extends HostingModule
         return $this->guard('Suspend', function () {
             // The tenant status stops every user of the tenant; no user is changed.
             $this->manager()->suspend($this->sid());
+            $this->details['option9']['value'] = ''; // each suspension starts a new release
             return true;
         });
     }
@@ -603,6 +604,7 @@ class maxiofs extends HostingModule
         return $this->guard('Unsuspend', function () {
             $this->manager()->unsuspend($this->sid(), $this->suspendedUsers());
             $this->details['option6']['value'] = '';
+            $this->details['option9']['value'] = ''; // a release in progress is void once the customer is back
             return true;
         });
     }

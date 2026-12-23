@@ -753,10 +753,12 @@ final class HostbillAdapterTest extends TestCase
         $t = $this->okLogin()->queue(200, self::ok(['version' => '1.12.0']))
             ->queue(200, self::ok([$this->tenant42()]))->queue(200, self::ok());
         $m->useTransport($t);
+        $m->setDetail('option9', '{"bucket":"b","cut":true}');
         self::assertTrue($m->Suspend());
         self::assertSame(['/api/v1/tenants/t1'], self::puts($t));
         self::assertSame(['status' => 'inactive'], end($t->requests)['body']);
         self::assertEmpty($m->detailValue('option6'));
+        self::assertSame('', $m->detailValue('option9'), 'a new suspension starts a new release');
         self::assertSame(0, $t->remaining());
     }
 
@@ -776,6 +778,7 @@ final class HostbillAdapterTest extends TestCase
         $m = $this->connected();
         $m->account_details = ['id' => '42', 'client_id' => '1201'];
         $m->setDetail('option6', 'u1,u2');
+        $m->setDetail('option9', '{"bucket":"b","cut":true}');
         $t = $this->okLogin()->queue(200, self::ok([$this->tenant42()]))
             ->queue(200, self::ok([self::userRow('u1', 'inactive'), self::userRow('u2', 'inactive'), self::userRow('u3', 'inactive')]))
             ->queue(200, self::ok())->queue(200, self::ok())->queue(200, self::ok());
@@ -783,6 +786,7 @@ final class HostbillAdapterTest extends TestCase
         self::assertTrue($m->Unsuspend());
         self::assertSame(['/api/v1/tenants/t1', '/api/v1/users/id-u1', '/api/v1/users/id-u2'], self::puts($t));
         self::assertSame('', $m->detailValue('option6'));
+        self::assertSame('', $m->detailValue('option9'), 'a reactivated service forgets the release in progress');
         self::assertSame(0, $t->remaining());
     }
 

@@ -259,4 +259,18 @@ final class LegalHoldReleaseTest extends TestCase
         }
         $this->assertSame(['cut', 'active', 'inactive'], array_slice($this->calls, 2));
     }
+
+    public function testInactiveCustomerUserIsRefusedBeforeAnyWrite(): void
+    {
+        $this->objects['b1'] = [self::obj('a', 'v1', true)];
+        $this->customer['status'] = 'inactive';
+        try {
+            $this->release()->run('1', null);
+            $this->fail('expected a refusal');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('The customer user is disabled (suspended by an earlier module version): run Unsuspend, '
+                . 'then Suspend, then Release legal holds again', $e->getMessage());
+        }
+        $this->assertSame(['svcKey+', 'svcKey-'], $this->calls);
+    }
 }

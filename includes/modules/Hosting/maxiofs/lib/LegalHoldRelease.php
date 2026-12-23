@@ -100,6 +100,11 @@ final class LegalHoldRelease
     /** @param array<string,mixed> $user */
     private function assertCanRelease(array $user): void
     {
+        // Suspend before 2.5 disabled the customer user; the release uses its key, so it must be active.
+        if (strtolower((string) ($user['status'] ?? 'active')) !== 'active') {
+            throw new \InvalidArgumentException('The customer user is disabled (suspended by an earlier module version): '
+                . 'run Unsuspend, then Suspend, then Release legal holds again');
+        }
         $has = $this->m->customerRoleActions($user);
         foreach (self::RELEASE_ACTIONS as $a) {
             if (!in_array(strtolower($a), $has, true)) {
