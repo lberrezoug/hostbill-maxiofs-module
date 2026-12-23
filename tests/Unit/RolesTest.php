@@ -308,4 +308,29 @@ final class RolesTest extends TestCase
         $c = new Config(roleRemove: ['s3:putobjectretention']);
         self::assertNotContains('s3:PutObjectRetention', Roles::definitions($c)[Roles::CONSOLE]);
     }
+
+    public function testRoleRemoveCannotEmptyARole(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('RoleRemove removes every action of role credentials-app');
+        new Config(roleRemove: Config::CREDENTIALS_APP_ROLE);
+    }
+
+    public function testRoleRemoveIsCaseInsensitiveWhenCheckingForAnEmptyRole(): void
+    {
+        $this->expectExceptionMessage('RoleRemove removes every action of role credentials-archive');
+        new Config(roleRemove: array_map('strtoupper', [...Config::CREDENTIALS_ARCHIVE_ROLE, ...Config::CREDENTIALS_APP_ROLE]));
+    }
+
+    public function testRoleRemoveOfSomeActionsIsAccepted(): void
+    {
+        $c = new Config(roleRemove: ['s3:PutObjectLegalHold']);
+        $this->assertNotContains('s3:PutObjectLegalHold', Roles::definitions($c)[Roles::CREDENTIALS_APP]);
+    }
+
+    public function testRoleAddKeepsARoleAlive(): void
+    {
+        $c = new Config(roleAdd: ['s3:GetObject'], roleRemove: array_values(array_diff(Config::CREDENTIALS_APP_ROLE, ['s3:GetObject'])));
+        $this->assertSame(['s3:GetObject'], Roles::definitions($c)[Roles::CREDENTIALS_APP]);
+    }
 }
